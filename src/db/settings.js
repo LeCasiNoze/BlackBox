@@ -75,15 +75,6 @@ function normalizeStudioSettings(input = {}) {
     return count >= 7 && count <= 365 ? count : fallback;
   };
   return {
-    carePrices: Object.fromEntries(
-      PLAN_KEYS.map((key) => [
-        key,
-        {
-          standard: cents(input.carePrices?.[key]?.standard ?? null) || null,
-          large: cents(input.carePrices?.[key]?.large ?? null) || null,
-        },
-      ]),
-    ),
     // 0 est un choix valable : pas de supplement pour cette formule.
     surcharges: Object.fromEntries(
       PLAN_KEYS.map((key) => [key, cents(input.surcharges?.[key] ?? null)]),

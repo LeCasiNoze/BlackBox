@@ -30,6 +30,7 @@ import {
   PencilLine,
   Phone,
   Plus,
+  Repeat,
   Search,
   Settings,
   Sparkles,
@@ -46,6 +47,8 @@ import { InstallAppButton } from "../components/InstallAppButton";
 import { DrawModal } from "../components/DrawModal";
 import { QrCodeImage } from "../components/QrCodeImage";
 import { APP_VERSION, PATCH_NOTES } from "../lib/patchNotes";
+import { AdminSubscriptions, type SubscriptionOverview } from "../subscription/AdminSubscriptions";
+import { isLive, longDate, type Subscription } from "../subscription/types";
 import { downloadIcs, googleCalendarUrl, type CalendarEvent } from "../lib/calendar";
 import {
   adminPushPermission,
@@ -62,7 +65,6 @@ import {
   formatDateFR,
   formatTimeHHMM,
   formatUnixDateTimeFR,
-  locationClasses,
   locationLabel,
   normalizeAppointmentSlot,
   normalizePhoneForTel,
@@ -86,6 +88,7 @@ type AdminClient = {
   company: string | null;
   clientType: "bbx" | "data" | "pro";
   isFounder: boolean;
+  founderLifetime: boolean;
   founderMediaUrl: string | null;
   addressLine1: string | null;
   addressLine2: string | null;
@@ -93,13 +96,7 @@ type AdminClient = {
   city: string | null;
   vehicleModel: string | null;
   vehiclePlate: string | null;
-  formulaName: string | null;
-  formulaTotal: number;
-  formulaRemaining: number;
-  formulaPurchasedAt: number | null;
-  formulaExpiresAt: number | null;
   termsAcceptedAt: number | null;
-  formulaRecapSentAt: number | null;
   welcomeEmailSentAt: number | null;
   bcPoints: number;
   founderUntil: number | null;
@@ -143,7 +140,8 @@ type AdminStats = {
   payments: number;
   appointments: { requested: number; confirmed: number; done: number; cancelled: number };
   appointmentsTotal: number;
-  creditsConsumed: number;
+  activeSubscriptions: number;
+  monthlyRecurringCents: number;
   bcDistributed: number;
   newClients: number;
   totalClients: number;
@@ -253,9 +251,6 @@ type AdminAppointment = {
   cleanlinessRating: CleanlinessRating | null;
   clientCleanlinessEstimate: ServiceLevel | null;
   adminCleanlinessEstimate: ServiceLevel | null;
-  requestedCredits: number;
-  approvedCredits: number | null;
-  creditsCharged: number;
   priceStatus:
     | "pending_admin"
     | "waiting_photos"
@@ -283,6 +278,8 @@ type AdminAppointment = {
   vehicleModel: string | null;
   vehiclePlate: string | null;
   location: AppointmentLocation | null;
+  includedPlanName: string | null;
+  eveDropOff: boolean;
   goodies?: string[];
 };
 
@@ -350,6 +347,7 @@ type ClientDetailResponse = {
   appointments: AdminAppointment[];
   rewardRedemptions: RewardRedemption[];
   cleanliness: CleanlinessSummary;
+  subscriptions: Subscription[];
 };
 
 type ListClientsResponse = {
@@ -377,11 +375,6 @@ type ProfileDraft = {
   city: string;
   vehicleModel: string;
   vehiclePlate: string;
-  formulaName: string;
-  formulaTotal: string;
-  formulaRemaining: string;
-  formulaPurchasedAt: string;
-  formulaExpiresAt: string;
   notes: string;
 };
 
@@ -390,6 +383,7 @@ type AdminSection =
   | "appointments"
   | "delivery"
   | "devis"
+  | "subscriptions"
   | "sales"
   | "archives"
   | "clients"
@@ -408,6 +402,7 @@ const ADMIN_NAV_ITEMS: Array<{
   { key: "appointments", label: "Agenda", shortLabel: "Agenda", icon: CalendarClock },
   { key: "delivery", label: "Livraison", shortLabel: "Livraison", icon: Truck },
   { key: "devis", label: "Devis", shortLabel: "Devis", icon: FileText },
+  { key: "subscriptions", label: "Abonnements", shortLabel: "Abos", icon: Repeat },
   { key: "sales", label: "Prépa vente", shortLabel: "Vente", icon: CarFront },
   { key: "archives", label: "Archives", shortLabel: "Archives", icon: Archive },
   { key: "clients", label: "Clients", shortLabel: "Clients", icon: Users },
@@ -439,6 +434,7 @@ type AdminQuote = {
   vehicle: { id: number | null; label: string | null; model: string | null; plate: string | null };
   vehicleConditionScore: number | null;
   photos: string[];
+  subscriber: { planName: string; priceCents: number } | null;
   serviceItems: Array<{ key: string; category: string; label: string; founderOnly: boolean }>;
   client: {
     id: number;
@@ -451,7 +447,6 @@ type AdminQuote = {
     email: string | null;
     vehicleModel: string | null;
     vehiclePlate: string | null;
-    formulaRemaining: number;
   };
 };
 
@@ -530,11 +525,6 @@ function defaultProfileDraft(): ProfileDraft {
     city: "",
     vehicleModel: "",
     vehiclePlate: "",
-    formulaName: "",
-    formulaTotal: "",
-    formulaRemaining: "",
-    formulaPurchasedAt: "",
-    formulaExpiresAt: "",
     notes: "",
   };
 }
@@ -547,7 +537,7 @@ function profileDraftFromClient(client: AdminClient): ProfileDraft {
     email: client.email ?? "",
     phone: client.phone ?? "",
     clientType: client.clientType ?? "bbx",
-    isFounder: !!client.isFounder,
+    isFounder: !!client.founderLifetime,
     sendWelcomeEmail: false,
     addressLine1: client.addressLine1 ?? "",
     addressLine2: client.addressLine2 ?? "",
@@ -555,11 +545,6 @@ function profileDraftFromClient(client: AdminClient): ProfileDraft {
     city: client.city ?? "",
     vehicleModel: client.vehicleModel ?? "",
     vehiclePlate: client.vehiclePlate ?? "",
-    formulaName: client.formulaName ?? "",
-    formulaTotal: String(client.formulaTotal ?? 0),
-    formulaRemaining: String(client.formulaRemaining ?? 0),
-    formulaPurchasedAt: unixToDateInputValue(client.formulaPurchasedAt),
-    formulaExpiresAt: unixToDateInputValue(client.formulaExpiresAt),
     notes: client.notes ?? "",
   };
 }
@@ -684,11 +669,11 @@ function appointmentPrimaryAction(status: AppointmentStatus) {
     case "confirmed":
       return "Marquer comme effectué";
     case "done":
-      return "Prestation terminee";
+      return "Prestation terminée";
     case "cancelled":
       return "Rendez-vous annulé";
     default:
-      return "Mettre a jour";
+      return "Mettre à jour";
   }
 }
 
@@ -722,7 +707,7 @@ function appointmentWorkflowActions(status: AppointmentStatus) {
         disabled: false,
       },
       secondary: {
-        label: "Deconfirmer",
+        label: "Déconfirmer",
         nextStatus: "requested" as AppointmentStatus,
         icon: Clock3,
         className: "bb-button-ghost justify-center",
@@ -734,7 +719,7 @@ function appointmentWorkflowActions(status: AppointmentStatus) {
   if (status === "done") {
     return {
       primary: {
-        label: "Effectue",
+        label: "Effectué",
         nextStatus: "done" as AppointmentStatus,
         icon: CheckCircle2,
         className: "bb-button-brand justify-center opacity-70",
@@ -883,12 +868,13 @@ export function AdminDashboardPage() {
   const [goodiePending, setGoodiePending] = React.useState(0);
   // Devis : liste + brouillons de prix en euros / commentaire par demande.
   const [quotes, setQuotes] = React.useState<AdminQuote[]>([]);
+  const [subscriptionOverview, setSubscriptionOverview] = React.useState<SubscriptionOverview | null>(null);
   const [partnerOrders, setPartnerOrders] = React.useState<AdminPartnerOrder[]>([]);
   const [quotePriceDrafts, setQuotePriceDrafts] = React.useState<Record<number, string>>({});
   const [quoteCommentDrafts, setQuoteCommentDrafts] = React.useState<Record<number, string>>({});
   const [quoteBusyId, setQuoteBusyId] = React.useState<number | null>(null);
   // LOT "RDV plus rapides" : id du RDV en attente de confirmation du tarif
-  // (recap "tu vas facturer X credits" avant de valider). Retirable : supprimer
+  // (recap du montant avant de valider). Retirable : supprimer
   // cet etat + le bloc recap dans la section "Tarif a valider".
   const [pendingPriceConfirm, setPendingPriceConfirm] = React.useState<number | null>(null);
   const [companySettings, setCompanySettings] = React.useState<Record<string, string>>({
@@ -1137,6 +1123,7 @@ export function AdminDashboardPage() {
       appointments: `/admin/appointments${appointmentQuery}`,
       delivery: `/admin/delivery${appointmentQuery}`,
       devis: "/admin/devis",
+      subscriptions: "/admin/abonnements",
       sales: "/admin/preparation-vente",
       archives: "/admin/archives",
       clients: `/admin/clients${clientQuery}`,
@@ -1338,7 +1325,7 @@ export function AdminDashboardPage() {
       const json = await response.json();
       if (response.ok && json.ok) {
         await loadEvents();
-        showToast("Liste de tirage enregistree.");
+        showToast("Liste de tirage enregistrée.");
       }
     } catch (_error) {
       showToast("Erreur lors de l'enregistrement.");
@@ -1429,10 +1416,10 @@ export function AdminDashboardPage() {
 
   const BROADCAST_SEGMENTS: Array<{ value: string; label: string }> = [
     { value: "all", label: "Tous les clients" },
-    { value: "bbx", label: "BBX (+ fondateurs)" },
-    { value: "founders", label: "Fondateurs" },
+    { value: "bbx", label: "Particuliers" },
+    { value: "founders", label: "Abonnés et fondateurs" },
     { value: "pro", label: "Pro" },
-    { value: "recent", label: "Actifs recents (90j)" },
+    { value: "recent", label: "Actifs récents (90j)" },
   ];
 
   async function sendBroadcast() {
@@ -1452,13 +1439,13 @@ export function AdminDashboardPage() {
       });
       const json = await response.json().catch(() => ({}));
       if (response.ok && json.ok) {
-        showToast(`E-mail envoye a ${json.sent}/${json.total} client(s).`);
+        showToast(`E-mail envoyé à ${json.sent}/${json.total} client(s).`);
         setBroadcast((prev) => ({ ...prev, subject: "", title: "", body: "", buttonLabel: "", buttonUrl: "" }));
       } else {
-        showToast("Echec de l'envoi groupe.");
+        showToast("Échec de l'envoi groupé.");
       }
     } catch (_error) {
-      showToast("Erreur reseau.");
+      showToast("Erreur réseau.");
     } finally {
       setBroadcastSending(false);
     }
@@ -1467,7 +1454,7 @@ export function AdminDashboardPage() {
   async function sendYearRecap() {
     if (
       !window.confirm(
-        "Envoyer le récap annuel par e-mail a tous les clients BBX ayant au moins une prestation cette année ?",
+        "Envoyer le récap annuel par e-mail à tous les particuliers ayant au moins une prestation cette année ?",
       )
     ) {
       return;
@@ -1481,12 +1468,12 @@ export function AdminDashboardPage() {
       });
       const json = await response.json().catch(() => ({}));
       if (response.ok && json.ok) {
-        showToast(`Recap annuel envoye a ${json.sent}/${json.eligible} client(s).`);
+        showToast(`Récap annuel envoyé à ${json.sent}/${json.eligible} client(s).`);
       } else {
         showToast("Échec de l'envoi du récap.");
       }
     } catch (_error) {
-      showToast("Erreur reseau.");
+      showToast("Erreur réseau.");
     } finally {
       setRecapSending(false);
     }
@@ -1503,12 +1490,12 @@ export function AdminDashboardPage() {
       const json = await response.json().catch(() => ({}));
       if (response.ok && json.ok) {
         if (json.company) setCompanySettings((prev) => ({ ...prev, ...json.company }));
-        showToast("Infos société enregistrees.");
+        showToast("Infos société enregistrées.");
       } else {
         showToast("Échec de l'enregistrement.");
       }
     } catch (_error) {
-      showToast("Erreur reseau.");
+      showToast("Erreur réseau.");
     } finally {
       setCompanySaving(false);
     }
@@ -1601,7 +1588,7 @@ export function AdminDashboardPage() {
       showToast("Devis envoyé au client.");
       setRefreshToken((value) => value + 1);
     } catch (_error) {
-      showToast("Erreur reseau.");
+      showToast("Erreur réseau.");
     } finally {
       setQuoteBusyId(null);
     }
@@ -1617,7 +1604,7 @@ export function AdminDashboardPage() {
       });
       setRefreshToken((value) => value + 1);
     } catch (_error) {
-      showToast("Erreur reseau.");
+      showToast("Erreur réseau.");
     }
   }
 
@@ -1684,7 +1671,7 @@ export function AdminDashboardPage() {
       setEventDraft(null);
       setRefreshToken((value) => value + 1);
     } catch (_error) {
-      showToast("Erreur reseau pendant l'enregistrement.");
+      showToast("Erreur réseau pendant l'enregistrement.");
     } finally {
       setEventBusy(false);
     }
@@ -1708,7 +1695,7 @@ export function AdminDashboardPage() {
       }
       setRefreshToken((value) => value + 1);
     } catch (_error) {
-      showToast("Erreur reseau.");
+      showToast("Erreur réseau.");
     } finally {
       setEventBusy(false);
     }
@@ -1718,10 +1705,10 @@ export function AdminDashboardPage() {
     setEventBusy(true);
     try {
       await fetch(`/api/admin/events/${id}`, { method: "DELETE" });
-      showToast("Événement supprime.");
+      showToast("Événement supprimé.");
       setRefreshToken((value) => value + 1);
     } catch (_error) {
-      showToast("Erreur reseau.");
+      showToast("Erreur réseau.");
     } finally {
       setEventBusy(false);
     }
@@ -1747,7 +1734,7 @@ export function AdminDashboardPage() {
         showToast("Impossible de charger les participants.");
       }
     } catch (_error) {
-      showToast("Erreur reseau.");
+      showToast("Erreur réseau.");
     } finally {
       setParticipantsBusy(false);
     }
@@ -1755,7 +1742,7 @@ export function AdminDashboardPage() {
 
   async function handleEnablePush() {
     if (!adminPushSupported()) {
-      showToast("Notifications non supportees sur cet appareil/navigateur.");
+      showToast("Notifications non supportées sur cet appareil/navigateur.");
       return;
     }
     setPushBusy(true);
@@ -1764,13 +1751,13 @@ export function AdminDashboardPage() {
       setPushPermission(adminPushPermission());
       if (result.ok) {
         setPushServerSubscribed(true);
-        showToast("Notifications activees sur cet appareil.");
+        showToast("Notifications activées sur cet appareil.");
       } else if (result.reason === "denied") {
-        showToast("Notifications refusees. Autorisez-les dans les réglages du navigateur.");
+        showToast("Notifications refusées. Autorisez-les dans les réglages du navigateur.");
       } else if (result.reason === "not_configured") {
-        showToast("Notifications pas encore configurees cote serveur.");
+        showToast("Notifications pas encore configurées côté serveur.");
       } else if (result.reason === "unsupported") {
-        showToast("Notifications non supportees sur cet appareil.");
+        showToast("Notifications non supportées sur cet appareil.");
       } else {
         showToast("Impossible d'activer les notifications.");
       }
@@ -1785,14 +1772,14 @@ export function AdminDashboardPage() {
       const response = await fetch("/api/admin/push/test", { method: "POST" });
       const json = await response.json().catch(() => ({}));
       if (response.ok && json.ok && json.sent > 0) {
-        showToast("Notification test envoyee — verifie ton telephone.");
+        showToast("Notification test envoyée — vérifie ton téléphone.");
       } else if (response.ok && json.ok) {
-        showToast("Aucun appareil abonne n'a pu etre atteint.");
+        showToast("Aucun appareil abonné n'a pu être atteint.");
       } else {
         showToast("Impossible d'envoyer la notification test.");
       }
     } catch {
-      showToast("Erreur reseau.");
+      showToast("Erreur réseau.");
     } finally {
       setPushTestBusy(false);
     }
@@ -1947,7 +1934,7 @@ export function AdminDashboardPage() {
       if (!response.ok || !json.ok || !json.appointment) {
         setGlobalAppointments(previousGlobal);
         setSelectedClient(previousSelectedClient);
-        showToast("Impossible de mettre a jour ce rendez-vous.");
+        showToast("Impossible de mettre à jour ce rendez-vous.");
         setRefreshToken((value) => value + 1);
         return;
       }
@@ -1958,15 +1945,15 @@ export function AdminDashboardPage() {
       if (updated.priceStatus === "waiting_payment") {
         showToast("Tarif enregistré. Le client peut maintenant finaliser et payer.");
       } else if (updated.priceStatus === "waiting_client_approval") {
-        showToast("Tarif envoye au client pour validation.");
+        showToast("Tarif envoyé au client pour validation.");
       } else {
-        showToast("Statut mis a jour.");
+        showToast("Statut mis à jour.");
       }
       setRefreshToken((value) => value + 1);
     } catch (error) {
       setGlobalAppointments(previousGlobal);
       setSelectedClient(previousSelectedClient);
-      showToast("Erreur reseau pendant la mise a jour.");
+      showToast("Erreur réseau pendant la mise à jour.");
       setRefreshToken((value) => value + 1);
     } finally {
       setBusyAction(false);
@@ -1990,10 +1977,10 @@ export function AdminDashboardPage() {
       }
 
       applyAppointmentUpdate(json.appointment as AdminAppointment);
-      showToast("Demande de photos envoyee au client.");
+      showToast("Demande de photos envoyée au client.");
       setRefreshToken((value) => value + 1);
     } catch (error) {
-      showToast("Erreur reseau pendant la demande de photos.");
+      showToast("Erreur réseau pendant la demande de photos.");
     } finally {
       setBusyAction(false);
     }
@@ -2078,7 +2065,7 @@ export function AdminDashboardPage() {
         body: JSON.stringify({ category: next }),
       });
     } catch (_error) {
-      showToast("Echec du tag photo.");
+      showToast("Échec du tag photo.");
     }
   }
 
@@ -2106,7 +2093,7 @@ export function AdminDashboardPage() {
         showToast(
           json?.error === "not_enough_points"
             ? "Impossible de retirer plus de BC'Coins que le solde disponible."
-            : "La mise a jour des BC'Coins a échoué.",
+            : "La mise à jour des BC'Coins a échoué.",
         );
         return;
       }
@@ -2115,10 +2102,10 @@ export function AdminDashboardPage() {
       showToast(
         delta > 0
           ? `${Math.abs(delta)} BC'Coins ajoutes.`
-          : `${Math.abs(delta)} BC'Coins retires.`,
+          : `${Math.abs(delta)} BC'Coins retirés.`,
       );
     } catch (error) {
-      showToast("Erreur reseau pendant la mise a jour des BC'Coins.");
+      showToast("Erreur réseau pendant la mise à jour des BC'Coins.");
     } finally {
       setBusyPoints(false);
     }
@@ -2139,11 +2126,11 @@ export function AdminDashboardPage() {
 
       showToast(
         json.emailSent
-          ? "Export complet créé et envoye a l'admin."
-          : "Export créé. Verifiez la configuration email admin.",
+          ? "Export complet créé et envoyé à l'admin."
+          : "Export créé. Vérifiez la configuration email admin.",
       );
     } catch (error) {
-      showToast("Erreur reseau pendant l'export des données.");
+      showToast("Erreur réseau pendant l'export des données.");
     } finally {
       setExportingData(false);
     }
@@ -2173,7 +2160,7 @@ export function AdminDashboardPage() {
   async function removeClientAccount(client: AdminClient) {
     if (
       !window.confirm(
-        `Supprimer definitivement le compte de ${fullClientName(client)} et toutes ses donnees (RDV, photos, avis...) ? Action irreversible.`,
+        `Supprimer définitivement le compte de ${fullClientName(client)} et toutes ses données (RDV, photos, avis...) ? Action irréversible.`,
       )
     ) {
       return;
@@ -2188,10 +2175,10 @@ export function AdminDashboardPage() {
       setClients((current) => current.filter((entry) => entry.id !== client.id));
       setSelectedClientId(null);
       setSelectedClient(null);
-      showToast("Compte supprime.");
+      showToast("Compte supprimé.");
       setRefreshToken((value) => value + 1);
     } catch (_error) {
-      showToast("Erreur reseau pendant la suppression.");
+      showToast("Erreur réseau pendant la suppression.");
     }
   }
 
@@ -2258,7 +2245,7 @@ export function AdminDashboardPage() {
       setFounderMediaFile(null);
       setRefreshToken((value) => value + 1);
     } catch (error) {
-      showToast("Erreur reseau pendant l'enregistrement du profil.");
+      showToast("Erreur réseau pendant l'enregistrement du profil.");
     } finally {
       setProfileSubmitting(false);
     }
@@ -2328,10 +2315,21 @@ export function AdminDashboardPage() {
   // Compteurs de notification par onglet de navigation admin.
   const quotesPendingCount = quotes.filter((quote) => quote.status === "pending").length;
   const partnerOrdersPendingCount = partnerOrders.filter((order) => order.status === "pending").length;
+  React.useEffect(() => {
+    fetch("/api/admin/subscriptions")
+      .then((response) => response.json())
+      .then((json) => { if (json.ok) setSubscriptionOverview(json as SubscriptionOverview); })
+      .catch(() => undefined);
+  }, [refreshToken]);
+  const subscriptionsToHandle = subscriptionOverview
+    ? subscriptionOverview.summary.pastDue + subscriptionOverview.summary.toReview +
+      subscriptionOverview.subscriptions.filter((item) => item.refundDueCents > 0).length
+    : 0;
   const adminNavBadges: Record<string, number> = {
     appointments: pendingRequests.length,
     delivery: deliveryPendingCount,
     devis: quotesPendingCount,
+    subscriptions: subscriptionsToHandle,
     sales: partnerOrdersPendingCount,
     clients: 0,
     events: goodiePending,
@@ -2418,6 +2416,8 @@ export function AdminDashboardPage() {
       ? "delivery"
       : location.pathname.startsWith("/admin/devis")
         ? "devis"
+        : location.pathname.startsWith("/admin/abonnements")
+          ? "subscriptions"
         : location.pathname.startsWith("/admin/preparation-vente")
           ? "sales"
         : location.pathname.startsWith("/admin/archives")
@@ -2452,6 +2452,8 @@ export function AdminDashboardPage() {
         ? "Livraison"
         : adminSection === "devis"
           ? "Devis"
+          : adminSection === "subscriptions"
+            ? "Abonnements"
           : adminSection === "sales"
             ? "Préparation vente"
           : adminSection === "archives"
@@ -2474,6 +2476,8 @@ export function AdminDashboardPage() {
         ? "Rendez-vous confirmés: compte-rendu, photos et passage en effectué."
         : adminSection === "devis"
           ? "Demandes de devis : fixez le prix exact avant paiement et planification."
+          : adminSection === "subscriptions"
+            ? "Débits, soins compris, demandes d'arrêt et réglages des formules."
           : adminSection === "sales"
             ? "Commandes publiques des partenaires : coordonnées, véhicule, photos et paiement."
           : adminSection === "archives"
@@ -2532,12 +2536,12 @@ export function AdminDashboardPage() {
       <article className="bb-surface p-6">
         <div className="bb-section-head">
           <div>
-            <p className="bb-eyebrow">Lots a remettre</p>
-            <h2 className="bb-display mt-2 text-2xl font-semibold text-white">Cadeaux gagnes</h2>
+            <p className="bb-eyebrow">Lots à remettre</p>
+            <h2 className="bb-display mt-2 text-2xl font-semibold text-white">Cadeaux gagnés</h2>
           </div>
           {goodiePending > 0 && (
             <span className="bb-pill border-amber-300/25 bg-amber-300/10 text-amber-200">
-              {goodiePending} a remettre
+              {goodiePending} à remettre
             </span>
           )}
         </div>
@@ -2561,7 +2565,7 @@ export function AdminDashboardPage() {
         <div className="mt-4 grid gap-2">
           {goodies.length === 0 ? (
             <p className="text-sm text-white/45">
-              {goodieFilter === "pending" ? "Aucun lot a remettre." : "Aucun lot remis."}
+              {goodieFilter === "pending" ? "Aucun lot à remettre." : "Aucun lot remis."}
             </p>
           ) : (
             goodies.map((goodie) => (
@@ -2611,8 +2615,8 @@ export function AdminDashboardPage() {
   function renderEventsPanel() {
     const audienceLabel: Record<string, string> = {
       global: "Global",
-      founder: "Fondateurs",
-      bbx: "BBX",
+      founder: "Abonnés et fondateurs",
+      bbx: "Particuliers",
     };
     return (
       <article className="bb-surface p-6">
@@ -2656,13 +2660,13 @@ export function AdminDashboardPage() {
                   value={eventDraft.audience}
                 >
                   <option value="global">Global (tous)</option>
-                  <option value="founder">Fondateurs</option>
-                  <option value="bbx">BBX (non-fondateurs)</option>
+                  <option value="founder">Abonnés et fondateurs</option>
+                  <option value="bbx">Particuliers sans abonnement</option>
                 </select>
               </label>
               <div className="grid grid-cols-2 gap-3">
                 <label className="space-y-2">
-                  <span className="text-xs uppercase tracking-[0.16em] text-white/40">Debut</span>
+                  <span className="text-xs uppercase tracking-[0.16em] text-white/40">Début</span>
                   <input
                     className="bb-input"
                     onChange={(e) => setEventDraft((d) => (d ? { ...d, startsAt: e.target.value } : d))}
@@ -2743,7 +2747,7 @@ export function AdminDashboardPage() {
                     </select>
                   </label>
                   <label className="space-y-2">
-                    <span className="text-xs uppercase tracking-[0.16em] text-white/40">Quantite</span>
+                    <span className="text-xs uppercase tracking-[0.16em] text-white/40">Quantité</span>
                     <input
                       className="bb-input"
                       min={0}
@@ -2762,7 +2766,7 @@ export function AdminDashboardPage() {
                   onChange={(e) => setEventDraft((d) => (d ? { ...d, isActive: e.target.checked } : d))}
                   type="checkbox"
                 />
-                <span>Actif (1 seul a la fois)</span>
+                <span>Actif (1 seul à la fois)</span>
               </label>
               <label className="flex items-center gap-3 rounded-[18px] border border-white/10 bg-black/20 px-4 py-3 text-sm text-white/70">
                 <input
@@ -2832,7 +2836,7 @@ export function AdminDashboardPage() {
                     }}
                     type="button"
                   >
-                    {event.isActive ? "Desactiver" : "Activer"}
+                    {event.isActive ? "Désactiver" : "Activer"}
                   </button>
                   <button
                     className="bb-button-brand px-3 py-2"
@@ -2920,10 +2924,10 @@ export function AdminDashboardPage() {
                     {/* Edition des participants du tirage (collage / ajout manuel) */}
                     <div className="mt-4 border-t border-white/10 pt-4">
                       <p className="text-[11px] uppercase tracking-[0.14em] text-white/40">
-                        Noms ajoutes a la main (tirage)
+                        Noms ajoutés à la main (tirage)
                       </p>
                       <p className="mt-1 text-xs text-white/45">
-                        Un nom par ligne (ex. liste collee depuis Instagram). Ils s'ajoutent aux
+                        Un nom par ligne (ex. liste collée depuis Instagram). Ils s'ajoutent aux
                         participants de l'app pour le tirage.
                       </p>
                       <textarea
@@ -2972,7 +2976,7 @@ export function AdminDashboardPage() {
                               <p className="mt-1 text-sm font-semibold text-accentSoft">
                                 {draw.winners.length > 0
                                   ? draw.winners.join(", ")
-                                  : "Aucun gagnant enregistre"}
+                                  : "Aucun gagnant enregistré"}
                               </p>
                             </div>
                           ))}
@@ -3158,9 +3162,8 @@ export function AdminDashboardPage() {
                           {quote.client.fullName || "Client"}
                         </h3>
                         <span className="bb-pill border-white/12 bg-white/[0.04] text-white/60">
-                          {quote.client.isFounder
-                            ? "Fondateur"
-                            : (quote.client.clientType || "bbx").toUpperCase()}
+                          {quote.subscriber?.planName ??
+                            (quote.client.clientType === "pro" ? "Pro" : quote.client.isFounder ? "Fondateur" : "Sans abonnement")}
                         </span>
                         {paid ? (
                           <span className="bb-pill border-emerald-300/25 bg-emerald-300/10 text-emerald-200">Payé · à planifier</span>
@@ -3264,6 +3267,11 @@ export function AdminDashboardPage() {
                         <input className="bb-input max-w-[220px]" min={0.01} onChange={(event) => setQuotePriceDrafts((current) => ({ ...current, [quote.id]: event.target.value }))} placeholder="Ex : 450,00" step="0.01" type="number" value={priceValue} />
                       </div>
                       <input className="bb-input mt-2" onChange={(event) => setQuoteCommentDrafts((current) => ({ ...current, [quote.id]: event.target.value }))} placeholder="Justification ou commentaire pour le client" value={quoteCommentDrafts[quote.id] ?? quote.adminComment ?? ""} />
+                      {quote.subscriber && (
+                        <p className="mt-2 text-sm text-accentSoft">
+                          Abonné {quote.subscriber.planName}, {formatMoneyCents(quote.subscriber.priceCents)} par échéance : un soin hors abonnement se chiffre au-dessus.
+                        </p>
+                      )}
                       <p className="mt-2 text-[11px] leading-5 text-white/38">Saisissez le prix normal. Si une remise de parrainage est disponible, elle sera calculée automatiquement lors de l&apos;envoi.</p>
                       <button className="bb-button-brand mt-3 justify-center" disabled={busy} onClick={() => void answerQuote(quote)} type="button">
                         <CheckCircle2 className="mr-2 h-4 w-4" />
@@ -3377,11 +3385,11 @@ export function AdminDashboardPage() {
               Historique des dossiers
             </h2>
             <p className="mt-2 text-sm text-white/55">
-              Retrouvez les devis ranges et toutes les livraisons deja effectuees.
+              Retrouvez les devis rangés et toutes les livraisons déjà effectuées.
             </p>
           </div>
           <span className="bb-pill border-white/12 bg-white/[0.04] text-white/70">
-            {archivedQuotes.length + archivedDeliveries.length} element
+            {archivedQuotes.length + archivedDeliveries.length} élément
             {archivedQuotes.length + archivedDeliveries.length > 1 ? "s" : ""}
           </span>
         </div>
@@ -3423,7 +3431,7 @@ export function AdminDashboardPage() {
           !selectedQuote ? (
             <div className="mt-6 flex flex-col items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.02] p-10 text-center">
               <Archive className="h-6 w-6 text-white/35" />
-              <p className="text-sm text-white/55">Aucun devis archive pour le moment.</p>
+              <p className="text-sm text-white/55">Aucun devis archivé pour le moment.</p>
             </div>
           ) : (
             <article className="mt-5 rounded-[18px] border border-white/10 bg-white/[0.02] p-4 md:p-5">
@@ -3433,7 +3441,7 @@ export function AdminDashboardPage() {
                 </p>
                 <div className="flex items-center gap-1.5">
                   <button
-                    aria-label="Devis precedent"
+                    aria-label="Devis précédent"
                     className="bb-icon-btn h-9 w-9"
                     disabled={quoteIndex <= 0}
                     onClick={() => setSelectedArchivedQuoteId(archivedQuotes[quoteIndex - 1]?.id ?? null)}
@@ -3486,7 +3494,7 @@ export function AdminDashboardPage() {
                     type="button"
                   >
                     <ArchiveRestore className="mr-1.5 h-3.5 w-3.5" />
-                    Desarchiver
+                    Désarchiver
                   </button>}
                   <button
                     className="inline-flex items-center rounded-xl border border-rose-400/20 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-200"
@@ -3557,17 +3565,17 @@ export function AdminDashboardPage() {
         ) : !selectedDelivery ? (
           <div className="mt-6 flex flex-col items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.02] p-10 text-center">
             <Truck className="h-6 w-6 text-white/35" />
-            <p className="text-sm text-white/55">Aucune livraison effectuee pour le moment.</p>
+            <p className="text-sm text-white/55">Aucune livraison effectuée pour le moment.</p>
           </div>
         ) : (
           <article className="mt-5 rounded-[18px] border border-emerald-300/15 bg-emerald-300/[0.03] p-4 md:p-5">
             <div className="mb-5 flex items-center justify-between gap-3 border-b border-white/10 pb-4">
               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-200/70">
-                Livraison effectuee
+                Livraison effectuée
               </p>
               <div className="flex items-center gap-1.5">
                 <button
-                  aria-label="Livraison precedente"
+                  aria-label="Livraison précédente"
                   className="bb-icon-btn h-9 w-9"
                   disabled={deliveryIndex <= 0}
                   onClick={() => {
@@ -3607,15 +3615,15 @@ export function AdminDashboardPage() {
               </div>
               <span className="bb-pill border-emerald-300/25 bg-emerald-300/10 text-emerald-200">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                Effectuee
+                Effectuée
               </span>
             </div>
 
             <div className="mt-5 grid gap-3 sm:grid-cols-2">
               <div className="rounded-[20px] border border-white/10 bg-black/20 p-4">
-                <p className="text-xs uppercase tracking-[0.14em] text-white/35">Vehicule</p>
+                <p className="text-xs uppercase tracking-[0.14em] text-white/35">Véhicule</p>
                 <p className="mt-2 text-sm font-semibold text-white">
-                  {selectedDelivery.vehicleModel || "Vehicule non renseigne"}
+                  {selectedDelivery.vehicleModel || "Véhicule non renseigné"}
                 </p>
               </div>
               <div className="rounded-[20px] border border-white/10 bg-black/20 p-4">
@@ -3709,6 +3717,7 @@ export function AdminDashboardPage() {
 
     const eventLabels: Record<string, { label: string; icon: string }> = {
       pageview: { label: "Vues de la page d'accueil", icon: "👁️" },
+      pageview_abonnements: { label: "Vues de la page abonnements", icon: "🔁" },
       click_devis: { label: "Intérêt Devis (Clics Devis)", icon: "📝" },
       click_login: { label: "Connexion (Espace Membre)", icon: "🔑" },
       click_gallery: { label: "Galerie / Photos Avant-Après", icon: "🖼️" },
@@ -3862,7 +3871,8 @@ export function AdminDashboardPage() {
       topPending.length === 0 &&
       topDeliveries.length === 0 &&
       goodiePending === 0 &&
-      quotesPendingCount === 0;
+      quotesPendingCount === 0 &&
+      subscriptionsToHandle === 0;
 
     const attentionCard = (
       appointment: AdminAppointment,
@@ -3909,7 +3919,7 @@ export function AdminDashboardPage() {
             {formatDateFR(appointment.date)} &middot; {formatTimeHHMM(appointment.time)}
           </span>
           <span className="mt-0.5 block truncate text-xs text-white/40">
-            {appointment.vehicleModel || "Véhicule non renseigne"}
+            {appointment.vehicleModel || "Véhicule non renseigné"}
           </span>
         </span>
         <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-white/30 transition group-hover:translate-x-1 group-hover:text-accent" />
@@ -3920,32 +3930,41 @@ export function AdminDashboardPage() {
       <section className="bb-surface p-5 md:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="bb-eyebrow">A traiter</p>
+            <p className="bb-eyebrow">À traiter</p>
             <h2 className="mt-1 text-xl font-semibold text-white">Ce qui m'attend</h2>
           </div>
           {allClear && (
             <span className="bb-pill border-emerald-300/25 bg-emerald-300/10 text-emerald-200">
               <CheckCircle2 className="h-3.5 w-3.5" />
-              Tout est a jour
+              Tout est à jour
             </span>
           )}
         </div>
 
         {allClear ? (
           <p className="mt-4 text-sm leading-6 text-white/55">
-            Aucune demande a valider, aucune livraison a preparer. Rien ne presse : profitez-en.
+            Aucune demande à valider, aucune livraison à préparer. Rien ne presse : profitez-en.
           </p>
         ) : (
           <>
-            {(goodiePending > 0 || quotesPendingCount > 0) && (
+            {(goodiePending > 0 || quotesPendingCount > 0 || subscriptionsToHandle > 0) && (
               <div className="mt-4 flex flex-wrap gap-2">
+                {subscriptionsToHandle > 0 && (
+                  <Link
+                    className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-accent/10 px-3.5 py-1.5 text-xs font-semibold text-accent transition hover:border-accent/50"
+                    to="/admin/abonnements"
+                  >
+                    <Repeat className="h-3.5 w-3.5" />
+                    {subscriptionsToHandle} abonnement{subscriptionsToHandle > 1 ? "s" : ""} à traiter
+                  </Link>
+                )}
                 {quotesPendingCount > 0 && (
                   <Link
                     className="inline-flex items-center gap-2 rounded-full border border-sky-300/30 bg-sky-300/10 px-3.5 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-300/50"
                     to="/admin/devis"
                   >
                     <FileText className="h-3.5 w-3.5" />
-                    {quotesPendingCount} devis a estimer
+                    {quotesPendingCount} devis à estimer
                   </Link>
                 )}
                 {goodiePending > 0 && (
@@ -3954,7 +3973,7 @@ export function AdminDashboardPage() {
                     to="/admin/events"
                   >
                     <Gift className="h-3.5 w-3.5" />
-                    {goodiePending} lot{goodiePending > 1 ? "s" : ""} a remettre
+                    {goodiePending} lot{goodiePending > 1 ? "s" : ""} à remettre
                   </Link>
                 )}
               </div>
@@ -3967,7 +3986,7 @@ export function AdminDashboardPage() {
                     <span className="inline-grid h-8 w-8 place-items-center rounded-lg border border-amber-300/25 bg-amber-300/10 text-amber-200">
                       <Inbox className="h-4 w-4" />
                     </span>
-                    <h3 className="text-sm font-semibold text-white">Demandes a valider</h3>
+                    <h3 className="text-sm font-semibold text-white">Demandes à valider</h3>
                     <span className="bb-pill border-amber-300/25 bg-amber-300/10 text-amber-100">
                       {pendingRequests.length}
                     </span>
@@ -4006,7 +4025,7 @@ export function AdminDashboardPage() {
                     <span className="inline-grid h-8 w-8 place-items-center rounded-lg border border-sky-300/25 bg-sky-300/10 text-sky-200">
                       <Truck className="h-4 w-4" />
                     </span>
-                    <h3 className="text-sm font-semibold text-white">Livraisons a preparer</h3>
+                    <h3 className="text-sm font-semibold text-white">Livraisons à préparer</h3>
                     <span className="bb-pill border-sky-300/25 bg-sky-300/10 text-sky-100">
                       {deliveriesToPrep.length}
                     </span>
@@ -4034,12 +4053,12 @@ export function AdminDashboardPage() {
                         className="block pt-1 text-xs text-white/50 transition hover:text-accent"
                         to="/admin/delivery"
                       >
-                        + {deliveriesToPrep.length - topDeliveries.length} autre(s) a preparer
+                        + {deliveriesToPrep.length - topDeliveries.length} autre(s) à préparer
                       </Link>
                     )}
                   </div>
                 ) : (
-                  <p className="mt-3 text-xs leading-5 text-white/40">Rien a preparer pour l'instant.</p>
+                  <p className="mt-3 text-xs leading-5 text-white/40">Rien à préparer pour l'instant.</p>
                 )}
               </div>
             </div>
@@ -4063,10 +4082,10 @@ export function AdminDashboardPage() {
               </span>
               <div className="min-w-0 flex-1">
                 <h2 className="text-lg font-semibold text-white">
-                  Notifications activees sur cet appareil
+                  Notifications activées sur cet appareil
                 </h2>
                 <p className="mt-1 text-sm leading-6 text-white/65">
-                  Tu seras prevenu directement sur ce telephone des qu'un client reserve,
+                  Tu seras prévenu directement sur ce téléphone dès qu'un client réserve,
                   modifie ou annule un rendez-vous.
                 </p>
                 <button
@@ -4092,18 +4111,18 @@ export function AdminDashboardPage() {
               <div className="min-w-0 flex-1">
                 <h2 className="text-lg font-semibold text-white">
                   {pushPermission === "granted"
-                    ? "Notifications a reactiver sur cet appareil"
-                    : "Notifications desactivees sur cet appareil"}
+                    ? "Notifications à réactiver sur cet appareil"
+                    : "Notifications désactivées sur cet appareil"}
                 </h2>
                 <p className="mt-1 text-sm leading-6 text-white/65">
                   {pushPermission === "granted"
-                    ? "L'autorisation est accordee mais l'abonnement cote serveur a expire (changement d'appareil, reinstallation de l'app...). Reactivez-les pour continuer a etre prevenu des reservations."
-                    : "Activez-les pour etre prevenu directement sur votre telephone des qu'un client reserve, modifie ou annule un rendez-vous."}
+                    ? "L'autorisation est accordée mais l'abonnement côté serveur a expiré (changement d'appareil, réinstallation de l'app...). Réactivez-les pour continuer a être prévenu des réservations."
+                    : "Activez-les pour être prévenu directement sur votre téléphone dès qu'un client réserve, modifie ou annule un rendez-vous."}
                 </p>
                 <p className="mt-2 text-xs leading-5 text-white/45">
-                  Sur iPhone : ajoutez d'abord l'app a l'ecran d'accueil (bouton
-                  Partager &rarr; « Sur l'ecran d'accueil »), ouvrez-la depuis cette
-                  icone, puis activez les notifications.
+                  Sur iPhone : ajoutez d'abord l'app à l'écran d'accueil (bouton
+                  Partager &rarr; « Sur l'écran d'accueil »), ouvrez-la depuis cette
+                  icône, puis activez les notifications.
                 </p>
                 <button
                   className="bb-button-brand mt-4"
@@ -4133,11 +4152,11 @@ export function AdminDashboardPage() {
               </span>
               <span className="bb-pill border-emerald-300/25 bg-emerald-300/10 text-emerald-200">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                {doneThisMonth} effectue{doneThisMonth > 1 ? "s" : ""} ce mois
+                {doneThisMonth} effectué{doneThisMonth > 1 ? "s" : ""} ce mois
               </span>
               <span className="bb-pill border-accent/25 bg-accent/10 text-accentSoft">
-                <Crown className="h-3.5 w-3.5" />
-                {founderClientsCount} fondateur{founderClientsCount > 1 ? "s" : ""}
+                <Repeat className="h-3.5 w-3.5" />
+                {subscriptionOverview?.summary.active ?? 0} abonné{(subscriptionOverview?.summary.active ?? 0) > 1 ? "s" : ""}
               </span>
             </div>
           </div>
@@ -4183,10 +4202,11 @@ export function AdminDashboardPage() {
             </button>
           </div>
 
-          <div className="mt-5 grid gap-3 sm:grid-cols-3">
+          <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {[
+              { icon: Repeat, title: "Abonnements", value: subscriptionOverview?.summary.active ?? 0, sub: "en cours", to: "/admin/abonnements" },
               { icon: CalendarClock, title: "Agenda", value: pendingRequests.length, sub: "en attente", to: "/admin/appointments" },
-              { icon: Truck, title: "Livraison", value: deliveryPendingCount, sub: "a preparer", to: "/admin/delivery" },
+              { icon: Truck, title: "Livraison", value: deliveryPendingCount, sub: "à préparer", to: "/admin/delivery" },
               { icon: Users, title: "Clients", value: clients.length, sub: "fiches", to: "/admin/clients" },
             ].map((tile) => {
               const TileIcon = tile.icon;
@@ -4218,7 +4238,7 @@ export function AdminDashboardPage() {
         {/* Lanceur : acces direct a chaque section (fini le scroll infini) */}
         <section className="bb-surface p-5 md:p-6">
           <p className="bb-eyebrow">Sections</p>
-          <h2 className="mt-1 text-xl font-semibold text-white">Ou aller ?</h2>
+          <h2 className="mt-1 text-xl font-semibold text-white">Où aller ?</h2>
           <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {[
               { to: adminSectionHrefs.stats, icon: BarChart3, title: "Statistiques", copy: "CA, RDV, rétention, créneaux." },
@@ -4254,9 +4274,9 @@ export function AdminDashboardPage() {
         <div className="bb-section-head">
           <div>
             <p className="bb-eyebrow">Communication</p>
-            <h2 className="mt-1 text-xl font-semibold text-white">E-mail groupe</h2>
+            <h2 className="mt-1 text-xl font-semibold text-white">E-mail groupé</h2>
             <p className="mt-1 text-sm text-white/55">
-              Envoie un message mis en forme a un segment de clients.
+              Envoie un message mis en forme à un segment de clients.
             </p>
           </div>
         </div>
@@ -4293,7 +4313,7 @@ export function AdminDashboardPage() {
             <input
               className="bb-input"
               onChange={(event) => setBroadcast((p) => ({ ...p, title: event.target.value }))}
-              placeholder="Le titre affiche dans l'e-mail"
+              placeholder="Le titre affiché dans l'e-mail"
               value={broadcast.title}
             />
           </label>
@@ -4302,7 +4322,7 @@ export function AdminDashboardPage() {
             <textarea
               className="bb-textarea"
               onChange={(event) => setBroadcast((p) => ({ ...p, body: event.target.value }))}
-              placeholder="Ton message... (sauts de ligne conserves)"
+              placeholder="Ton message... (sauts de ligne conservés)"
               rows={5}
               value={broadcast.body}
             />
@@ -4315,7 +4335,7 @@ export function AdminDashboardPage() {
               <input
                 className="bb-input"
                 onChange={(event) => setBroadcast((p) => ({ ...p, buttonLabel: event.target.value }))}
-                placeholder="Ex: Reserver"
+                placeholder="Ex: Réserver"
                 value={broadcast.buttonLabel}
               />
             </label>
@@ -4341,7 +4361,7 @@ export function AdminDashboardPage() {
               type="button"
             >
               <Mail className="mr-2 h-4 w-4" />
-              {broadcastSending ? "Envoi..." : "Envoyer l'e-mail groupe"}
+              {broadcastSending ? "Envoi..." : "Envoyer l'e-mail groupé"}
             </button>
           </div>
         </div>
@@ -4354,18 +4374,18 @@ export function AdminDashboardPage() {
     const fields: Array<{ key: string; label: string; placeholder: string; full?: boolean }> = [
       { key: "name", label: "Raison sociale", placeholder: "Bryan Cars" },
       { key: "legalForm", label: "Forme / statut", placeholder: "Auto-entrepreneur (EI)" },
-      { key: "publisher", label: "Directeur de la publication", placeholder: "Prenom Nom" },
+      { key: "publisher", label: "Directeur de la publication", placeholder: "Prénom Nom" },
       { key: "address", label: "Adresse", placeholder: "12 rue ...", full: true },
       { key: "city", label: "Code postal + ville", placeholder: "71500 Louhans" },
       { key: "siret", label: "SIRET", placeholder: "123 456 789 00012" },
       {
         key: "rcs",
         label: "Immatriculation",
-        placeholder: "Immatriculee au RNE / RCS Paris 807 723 614",
+        placeholder: "Immatriculée au RNE / RCS Paris 807 723 614",
         full: true,
       },
       { key: "email", label: "E-mail", placeholder: "contact@..." },
-      { key: "phone", label: "Telephone", placeholder: "06 ..." },
+      { key: "phone", label: "Téléphone", placeholder: "06 ..." },
       {
         key: "vatNote",
         label: "Mention TVA",
@@ -4420,20 +4440,21 @@ export function AdminDashboardPage() {
   // Tableau de bord statistiques (par mois).
   function renderStatsPanel() {
     const MONTHS = [
-      "Janvier", "Fevrier", "Mars", "Avril", "Mai", "Juin",
-      "Juillet", "Aout", "Septembre", "Octobre", "Novembre", "Decembre",
+      "Janvier", "Février", "Mars", "Avril", "Mai", "Juin",
+      "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre",
     ];
     const s = statsData;
     const euro = (cents: number) => `${(cents / 100).toFixed(2).replace(".", ",")} €`;
     const tiles = s
       ? [
-          { label: "CA encaisse", value: euro(s.revenueCents), sub: `${s.payments} paiement(s)` },
+          { label: "CA encaissé", value: euro(s.revenueCents), sub: `${s.payments} paiement(s)` },
           { label: "RDV effectués", value: String(s.appointments.done), sub: `sur ${s.appointmentsTotal} RDV` },
-          { label: "En attente", value: String(s.appointments.requested), sub: "a traiter" },
-          { label: "Confirmes", value: String(s.appointments.confirmed), sub: "a faire" },
-          { label: "Annules", value: String(s.appointments.cancelled), sub: "ce mois" },
+          { label: "En attente", value: String(s.appointments.requested), sub: "à traiter" },
+          { label: "Confirmés", value: String(s.appointments.confirmed), sub: "à faire" },
+          { label: "Annulés", value: String(s.appointments.cancelled), sub: "ce mois" },
           { label: "Panier moyen", value: euro(s.payments > 0 ? Math.round(s.revenueCents / s.payments) : 0), sub: "sur paiements encaissés" },
-          { label: "BC'Coins distribues", value: String(s.bcDistributed), sub: "ce mois" },
+          { label: "Abonnés", value: String(s.activeSubscriptions), sub: `${euro(s.monthlyRecurringCents)} par mois` },
+          { label: "BC'Coins distribués", value: String(s.bcDistributed), sub: "ce mois" },
           { label: "Nouveaux clients", value: String(s.newClients), sub: "ce mois" },
         ]
       : [];
@@ -4482,7 +4503,7 @@ export function AdminDashboardPage() {
         {s && (
           <p className="mt-4 text-xs text-white/45">
             Total : {s.totalClients} client(s) · {s.totalFounders} fondateur(s) · {s.activeEvents}{" "}
-            evenement(s) actif(s)
+            événement(s) actif(s)
           </p>
         )}
       </section>
@@ -4498,9 +4519,9 @@ export function AdminDashboardPage() {
         <p className="text-sm font-semibold text-white">{label}</p>
         <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-white/60">
           <span>Total : <b className="text-white/85">{c.total}</b></span>
-          <span>Deja venus : <b className="text-white/85">{c.withVisit}</b></span>
+          <span>Déjà venus : <b className="text-white/85">{c.withVisit}</b></span>
           <span>Actifs 90j : <b className="text-white/85">{c.active90}</b></span>
-          <span>Fideles (2+) : <b className="text-white/85">{c.repeat}</b></span>
+          <span>Fidèles (2+) : <b className="text-white/85">{c.repeat}</b></span>
         </div>
       </div>
     );
@@ -4528,7 +4549,7 @@ export function AdminDashboardPage() {
         <div className="bb-section-head">
           <div>
             <p className="bb-eyebrow">Analytics</p>
-            <h2 className="mt-1 text-xl font-semibold text-white">Donnees & retention</h2>
+            <h2 className="mt-1 text-xl font-semibold text-white">Données & rétention</h2>
           </div>
         </div>
 
@@ -4537,20 +4558,20 @@ export function AdminDashboardPage() {
             <p className="text-xs uppercase tracking-[0.16em] text-white/40">Inscriptions</p>
             <p className="mt-2 text-2xl font-semibold text-white">{a.funnel.rate}%</p>
             <p className="mt-0.5 text-xs text-white/45">
-              {a.funnel.used}/{a.funnel.requested} codes utilises -&gt; comptes crees
+              {a.funnel.used}/{a.funnel.requested} codes utilisés -&gt; comptes créés
             </p>
           </div>
-          {cohort("BBX", a.retention.bbx)}
-          {cohort("Fondateurs", a.retention.founders)}
+          {cohort("Particuliers", a.retention.bbx)}
+          {cohort("Abonnés et fondateurs", a.retention.founders)}
         </div>
 
         <p className="mt-5 text-xs uppercase tracking-[0.16em] text-white/40">
-          Creneaux demandes (180 j)
+          Créneaux demandés (180 j)
         </p>
         <div className="mt-3 grid grid-cols-[auto_1fr_1fr] items-center gap-2">
           <span />
           <span className="text-center text-xs text-white/45">Matin</span>
-          <span className="text-center text-xs text-white/45">Apres-midi</span>
+          <span className="text-center text-xs text-white/45">Après-midi</span>
           {WD.map((d) => (
             <React.Fragment key={d.i}>
               <span className="text-xs text-white/55">{d.l}</span>
@@ -4570,7 +4591,7 @@ export function AdminDashboardPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="bb-eyebrow">Notes de version</p>
-            <h2 className="mt-1 text-xl font-semibold text-white">Ou en est l&apos;appli</h2>
+            <h2 className="mt-1 text-xl font-semibold text-white">Où en est l&apos;appli</h2>
           </div>
           <span className="bb-pill border-accent/30 bg-accent/10 text-accentSoft">
             Version actuelle v{APP_VERSION}
@@ -4689,14 +4710,14 @@ export function AdminDashboardPage() {
                           <Inbox className="h-5 w-5" />
                         </span>
                         <div>
-                          <p className="bb-eyebrow">Priorite</p>
+                          <p className="bb-eyebrow">Priorité</p>
                           <h3 className="bb-display mt-1 text-xl font-semibold text-white">
                             Demandes en attente
                           </h3>
                         </div>
                       </div>
                       <div className="bb-pill border-amber-300/25 bg-amber-300/10 text-amber-100">
-                        {pendingRequests.length} a traiter
+                        {pendingRequests.length} à traiter
                       </div>
                     </div>
                     <p className="mt-3 text-sm leading-6 text-white/55">
@@ -4744,14 +4765,7 @@ export function AdminDashboardPage() {
                                   <div className="bb-pill border-amber-300/25 bg-amber-300/10 text-amber-100">
                                     {slotLabel(appointmentSlot(appointment))}
                                   </div>
-                                  <div
-                                    className={cn(
-                                      "bb-pill",
-                                      locationClasses(appointment.location),
-                                    )}
-                                  >
-                                    {locationLabel(appointment.location)}
-                                  </div>
+{(appointment.includedPlanName || appointment.eveDropOff) && (<div className="bb-pill border-accent/30 bg-accent/10 text-accentSoft">{[appointment.includedPlanName, appointment.eveDropOff && "dépôt la veille"].filter(Boolean).join(", ")}</div>)}
                                 </div>
                                 <p className="mt-1 text-sm text-white/55">
                                   {formatDateFR(appointment.date)} &middot;{" "}
@@ -4759,12 +4773,12 @@ export function AdminDashboardPage() {
                                   {formatTimeHHMM(appointment.time)}
                                 </p>
                                 <p className="mt-1 text-sm text-white/45">
-                                  {appointment.vehicleModel || "Véhicule non renseigne"}
+                                  {appointment.vehicleModel || "Véhicule non renseigné"}
                                 </p>
                                 {appointment.goodies && appointment.goodies.length > 0 && (
                                   <p className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/12 px-3 py-1 text-xs font-semibold text-accent">
                                     <Gift className="h-3.5 w-3.5" />
-                                    Lot a remettre : {appointment.goodies.join(", ")}
+                                    Lot à remettre : {appointment.goodies.join(", ")}
                                   </p>
                                 )}
                               </div>
@@ -4777,7 +4791,7 @@ export function AdminDashboardPage() {
 
                     {remainingPendingRequests > 0 && (
                       <p className="mt-4 text-sm text-white/55">
-                        {remainingPendingRequests} autre(s) demande(s) restent visibles dans la liste complete ci-dessous.
+                        {remainingPendingRequests} autre(s) demande(s) restent visibles dans la liste complète ci-dessous.
                       </p>
                     )}
                   </div>
@@ -4791,7 +4805,7 @@ export function AdminDashboardPage() {
                         Rien en attente pour le moment
                       </p>
                       <p className="mt-1 text-sm leading-6 text-white/55">
-                        La liste ci-dessous contient maintenant uniquement le planning a suivre.
+                        La liste ci-dessous contient maintenant uniquement le planning à suivre.
                       </p>
                     </div>
                   </div>
@@ -4808,14 +4822,14 @@ export function AdminDashboardPage() {
                 type="button"
               >
                 <div>
-                  <p className="bb-eyebrow">Liste complete</p>
+                  <p className="bb-eyebrow">Liste complète</p>
                   <h3 className="bb-display mt-2 text-xl font-semibold text-white">
                     {boardTab === "agenda" ? "Rendez-vous en attente" : "Rendez-vous confirmés"}
                   </h3>
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="bb-pill border-white/12 bg-white/[0.04] text-white/70">
-                    {filteredAgendaAppointments.length} resultat(s)
+                    {filteredAgendaAppointments.length} résultat(s)
                   </div>
                   <span className="bb-icon-btn h-9 w-9">
                     <ArrowRight
@@ -4860,7 +4874,7 @@ export function AdminDashboardPage() {
                       </p>
                       <p className="mt-1 max-w-xs text-sm leading-6 text-white/55">
                         {boardTab === "agenda"
-                          ? "Toutes les demandes ont ete traitees ou annulees."
+                          ? "Toutes les demandes ont été traitées ou annulées."
                           : "Confirmez un rendez-vous depuis l'onglet Agenda pour le retrouver ici."}
                       </p>
                     </div>
@@ -4923,14 +4937,7 @@ export function AdminDashboardPage() {
                                     >
                                       {appointmentStatusLabel(appointment.status)}
                                     </div>
-                                    <div
-                                      className={cn(
-                                        "bb-pill",
-                                        locationClasses(appointment.location),
-                                      )}
-                                    >
-                                      {locationLabel(appointment.location)}
-                                    </div>
+{(appointment.includedPlanName || appointment.eveDropOff) && (<div className="bb-pill border-accent/30 bg-accent/10 text-accentSoft">{[appointment.includedPlanName, appointment.eveDropOff && "dépôt la veille"].filter(Boolean).join(", ")}</div>)}
                                     <div className="bb-pill border-white/12 bg-white/[0.04] text-white/60">
                                       {slotLabel(appointmentSlot(appointment))}
                                     </div>
@@ -4940,7 +4947,7 @@ export function AdminDashboardPage() {
                                     {formatTimeHHMM(appointment.time)}
                                   </p>
                                   <p className="mt-1 text-sm text-white/40">
-                                    {appointment.vehicleModel || "Vehicule"}
+                                    {appointment.vehicleModel || "Véhicule"}
                                   </p>
                                   {(appointment.adminNote || appointment.clientNote) && (
                                     <p className="mt-2 max-w-2xl text-sm leading-6 text-white/50">
@@ -4953,7 +4960,7 @@ export function AdminDashboardPage() {
                                   {appointment.goodies && appointment.goodies.length > 0 && (
                                     <p className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/12 px-3 py-1 text-xs font-semibold text-accent">
                                       <Gift className="h-3.5 w-3.5" />
-                                      Lot a remettre : {appointment.goodies.join(", ")}
+                                      Lot à remettre : {appointment.goodies.join(", ")}
                                     </p>
                                   )}
                                 </div>
@@ -4978,14 +4985,14 @@ export function AdminDashboardPage() {
                                     className="bb-button-ghost px-3 py-1.5 text-xs"
                                     disabled={busyAction}
                                     onClick={() => {
-                                      if (window.confirm("Marquer ce rendez-vous comme effectue ?")) {
+                                      if (window.confirm("Marquer ce rendez-vous comme effectué ?")) {
                                         void changeStatus(appointment.id, "done");
                                       }
                                     }}
                                     type="button"
                                   >
                                     <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />
-                                    Marquer effectue
+                                    Marquer effectué
                                   </button>
                                 )}
                               </div>
@@ -5036,7 +5043,7 @@ export function AdminDashboardPage() {
                       return (
                         <>
                           <button
-                            aria-label="Rendez-vous precedent"
+                            aria-label="Rendez-vous précédent"
                             className="bb-icon-btn h-9 w-9"
                             disabled={idx <= 0}
                             onClick={() =>
@@ -5100,7 +5107,7 @@ export function AdminDashboardPage() {
                     </span>
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-accent">
-                        Lot(s) a remettre sur ce rendez-vous
+                        Lot(s) à remettre sur ce rendez-vous
                       </p>
                       <p className="mt-1 text-sm leading-6 text-white/80">
                         {selectedAppointment.goodies.join(", ")}
@@ -5121,8 +5128,8 @@ export function AdminDashboardPage() {
                     <p className="text-base font-semibold text-white">Aucun rendez-vous sélectionné</p>
                     <p className="mt-1 text-sm leading-6 text-white/55">
                       {boardTab === "agenda"
-                        ? "Choisissez une demande en attente a gauche."
-                        : "Choisissez un rendez-vous confirmé a gauche pour le traiter."}
+                        ? "Choisissez une demande en attente à gauche."
+                        : "Choisissez un rendez-vous confirmé à gauche pour le traiter."}
                     </p>
                   </div>
                 </div>
@@ -5132,7 +5139,7 @@ export function AdminDashboardPage() {
                   <div className="mt-6 rounded-[18px] border border-white/10 bg-white/[0.03] p-5">
                     <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                       <div className="min-w-0">
-                        <p className="bb-eyebrow">Resume</p>
+                        <p className="bb-eyebrow">Résumé</p>
                         <h3 className="bb-display mt-2 text-2xl font-semibold text-white">
                           {selectedAppointment.clientName || "Client"}
                         </h3>
@@ -5170,7 +5177,7 @@ export function AdminDashboardPage() {
                                 target="_blank"
                               >
                                 <MapPin className="mt-0.5 h-4 w-4 shrink-0" />
-                                {address || "Adresse non renseignee — voir la fiche client"}
+                                {address || "Adresse non renseignée — voir la fiche client"}
                               </a>
                             );
                           })()}
@@ -5179,14 +5186,7 @@ export function AdminDashboardPage() {
                         <div className="bb-pill border-white/12 bg-white/[0.04] text-white/70">
                           {slotLabel(appointmentSlot(selectedAppointment))}
                         </div>
-                        <div
-                          className={cn(
-                            "bb-pill",
-                            locationClasses(selectedAppointment.location),
-                          )}
-                        >
-                          {locationLabel(selectedAppointment.location)}
-                        </div>
+{(selectedAppointment.includedPlanName || selectedAppointment.eveDropOff) && (<div className="bb-pill border-accent/30 bg-accent/10 text-accentSoft">{[selectedAppointment.includedPlanName, selectedAppointment.eveDropOff && "dépôt la veille"].filter(Boolean).join(", ")}</div>)}
                       </div>
                     </div>
 
@@ -5199,7 +5199,7 @@ export function AdminDashboardPage() {
                           type="button"
                         >
                           <CalendarPlus className="mr-2 h-4 w-4" />
-                          Ajouter a l&apos;agenda
+                          Ajouter à l&apos;agenda
                         </button>
                         <a
                           className="bb-button-ghost px-3 py-2"
@@ -5267,7 +5267,7 @@ export function AdminDashboardPage() {
                         <div>
                           <p className="bb-eyebrow">Demande client</p>
                           <h3 className="bb-display mt-1 text-lg font-semibold text-white">
-                            A lire avant validation
+                            À lire avant validation
                           </h3>
                         </div>
                       </div>
@@ -5287,7 +5287,7 @@ export function AdminDashboardPage() {
 
                       <div className="rounded-[22px] border border-white/10 bg-black/20 p-4">
                         <div className="flex items-center justify-between gap-3">
-                          <p className="bb-eyebrow">Photos envoyees a la demande</p>
+                          <p className="bb-eyebrow">Photos envoyées à la demande</p>
                           {photosLoading && (
                             <Loader2 className="h-4 w-4 animate-spin text-accent" />
                           )}
@@ -5297,7 +5297,7 @@ export function AdminDashboardPage() {
                           {!photosLoading && clientRequestPhotos.length === 0 && (
                             <div className="sm:col-span-3 flex flex-col items-center gap-2 rounded-[20px] border border-dashed border-white/10 bg-black/15 px-4 py-6 text-center">
                               <Camera className="h-5 w-5 text-white/25" />
-                              <p className="text-sm text-white/40">Aucune photo client jointe a cette demande.</p>
+                              <p className="text-sm text-white/40">Aucune photo client jointe à cette demande.</p>
                             </div>
                           )}
 
@@ -5324,7 +5324,7 @@ export function AdminDashboardPage() {
                                 />
                               </button>
                               <p className="min-w-0 text-xs text-white/45">
-                                {photo.caption || "Photo envoyee par le client"}
+                                {photo.caption || "Photo envoyée par le client"}
                               </p>
                             </div>
                           ))}
@@ -5337,7 +5337,7 @@ export function AdminDashboardPage() {
                   <div className="mt-4 rounded-[18px] border border-accent/20 bg-[linear-gradient(180deg,rgb(var(--bb-accent-rgb)/0.08),rgba(255,255,255,0.02))] p-5">
                     <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                       <div>
-                        <p className="bb-eyebrow">Tarif a valider</p>
+                        <p className="bb-eyebrow">Tarif à valider</p>
                         <h3 className="bb-display mt-2 text-xl font-semibold text-white">
                           {selectedAppointment.priceStatus === "waiting_photos"
                             ? "Photos demandées"
@@ -5349,7 +5349,7 @@ export function AdminDashboardPage() {
                                   ? selectedAppointment.amountPaidCents > 0
                                     ? "Paiement reçu, rendez-vous confirmé"
                                     : "Tarif validé"
-                                  : "Controle admin requis"}
+                                  : "Contrôle admin requis"}
                         </h3>
                         <p className="mt-2 text-sm leading-6 text-white/62">
                           {`${selectedAppointment.serviceItems.length || 1} prestation${selectedAppointment.serviceItems.length > 1 ? "s" : ""} sélectionnée${selectedAppointment.serviceItems.length > 1 ? "s" : ""}.`}
@@ -5411,7 +5411,7 @@ export function AdminDashboardPage() {
                               [selectedAppointment.id]: event.target.value,
                             }))
                           }
-                          placeholder="Merci d'ajouter des photos de l'interieur et de l'exterieur."
+                          placeholder="Merci d'ajouter des photos de l'intérieur et de l'extérieur."
                           value={photoRequestDrafts[selectedAppointment.id] ?? ""}
                         />
                       </label>
@@ -5429,13 +5429,13 @@ export function AdminDashboardPage() {
                             [selectedAppointment.id]: event.target.value,
                           }))
                         }
-                        placeholder="Explique au client pourquoi ce tarif (etat du véhicule, prestation...)"
+                        placeholder="Explique au client pourquoi ce tarif (état du véhicule, prestation...)"
                         value={priceCommentDrafts[selectedAppointment.id] ?? ""}
                       />
                     </label>
                     {selectedAppointment.priceComment && (
                       <p className="mt-2 text-xs text-white/45">
-                        Note enregistree: {selectedAppointment.priceComment}
+                        Note enregistrée: {selectedAppointment.priceComment}
                       </p>
                     )}
 
@@ -5515,7 +5515,7 @@ export function AdminDashboardPage() {
                         <div>
                           <p className="text-xs uppercase tracking-[0.16em] text-white/35">Véhicule</p>
                           <p className="mt-1 text-sm font-semibold text-white">
-                            {selectedAppointment.vehicleModel || "Véhicule non renseigne"}
+                            {selectedAppointment.vehicleModel || "Véhicule non renseigné"}
                           </p>
                         </div>
                       </div>
@@ -5524,7 +5524,7 @@ export function AdminDashboardPage() {
                           Avis client
                         </p>
                         <p className="mt-2 text-sm leading-6 text-white/50">
-                          La note etoilee et le commentaire client sont visibles par tous.
+                          La note étoilée et le commentaire client sont visibles par tous.
                         </p>
                         {selectedAppointment.userRating ? (
                           <div className="mt-2 space-y-2">
@@ -5535,7 +5535,7 @@ export function AdminDashboardPage() {
                               <p className="text-sm text-white/70">Évaluation client</p>
                             </div>
                             <p className="text-sm leading-6 text-white/60">
-                              {selectedAppointment.userReview || "Aucun commentaire ecrit."}
+                              {selectedAppointment.userReview || "Aucun commentaire écrit."}
                             </p>
                           </div>
                         ) : (
@@ -5553,7 +5553,7 @@ export function AdminDashboardPage() {
                   <div className="mt-4 rounded-[18px] border border-white/10 bg-white/[0.03] p-5">
                     <p className="bb-eyebrow">Compte-rendu (visible par le client)</p>
                     <p className="mt-3 text-sm leading-6 text-white/55">
-                      Commentaire + photos sont enregistres automatiquement au passage en{" "}
+                      Commentaire + photos sont enregistrés automatiquement au passage en{" "}
                       <strong className="text-white">Effectué</strong>.
                     </p>
                     <textarea
@@ -5564,7 +5564,7 @@ export function AdminDashboardPage() {
                           [selectedAppointment.id]: event.target.value,
                         }))
                       }
-                      placeholder="Compte-rendu, préparation, particularites du véhicule..."
+                      placeholder="Compte-rendu, préparation, particularités du véhicule..."
                       value={noteDrafts[selectedAppointment.id] ?? ""}
                     />
                   </div>
@@ -5638,7 +5638,7 @@ export function AdminDashboardPage() {
                           ))}
                         </div>
                         <p className="mt-3 text-xs text-white/45">
-                          {stagedPhotos.length} photo(s) prete(s) — envoyees au passage en Effectue.
+                          {stagedPhotos.length} photo(s) prête(s) — envoyées au passage en Effectué.
                         </p>
                       </>
                     )}
@@ -5682,7 +5682,7 @@ export function AdminDashboardPage() {
                                   }}
                                   type="button"
                                 >
-                                  {cat === "before" ? "Avant" : "Apres"}
+                                  {cat === "before" ? "Avant" : "Après"}
                                 </button>
                               ))}
                             </div>
@@ -5774,7 +5774,7 @@ export function AdminDashboardPage() {
                           {fullClientName(activeClientContext)}
                         </h3>
                         <p className="mt-2 text-sm text-white/58">
-                          {activeClientContext.vehicleModel || "Véhicule non renseigne"}
+                          {activeClientContext.vehicleModel || "Véhicule non renseigné"}
                         </p>
                       </div>
                       <div className="w-full rounded-[20px] border border-white/10 bg-black/20 px-4 py-3 sm:w-auto sm:text-right">
@@ -5788,8 +5788,8 @@ export function AdminDashboardPage() {
                     </div>
 
                     <div className="mt-5 space-y-3 text-sm text-white/65">
-                      <p>{activeClientContext.phone || "Téléphone non renseigne"}</p>
-                      <p>{activeClientContext.email || "Email non renseigne"}</p>
+                      <p>{activeClientContext.phone || "Téléphone non renseigné"}</p>
+                      <p>{activeClientContext.email || "Email non renseigné"}</p>
                     </div>
                   </div>
 
@@ -5801,7 +5801,7 @@ export function AdminDashboardPage() {
                       {contextualClientAppointments.length === 0 ? (
                         <div className="rounded-[22px] border border-white/10 bg-black/20 p-4">
                           <p className="text-sm text-white/60">
-                            Aucun rendez-vous encore rattache a ce client.
+                            Aucun rendez-vous encore rattaché à ce client.
                           </p>
                         </div>
                       ) : (
@@ -5880,7 +5880,7 @@ export function AdminDashboardPage() {
             <p className="mt-2 text-3xl font-semibold tabular-nums text-white">
               {filteredClients.length}
             </p>
-            <p className="mt-2 text-sm text-white/55">Clients filtres</p>
+            <p className="mt-2 text-sm text-white/55">Clients filtrés</p>
           </article>
           <article className="bb-metric bb-rise bb-rise-2">
             <span className="mb-4 inline-grid h-10 w-10 place-items-center rounded-xl border border-rose-300/25 bg-rose-300/10 text-rose-200">
@@ -5912,8 +5912,8 @@ export function AdminDashboardPage() {
             sur mobile), pour pouvoir changer d'univers sans repasser par "Liste" ── */}
         <div className="flex flex-wrap gap-2">
           {[
-            { key: "bbx" as const, label: "BBX" },
-            { key: "founder" as const, label: "Fondateur" },
+            { key: "bbx" as const, label: "Particuliers" },
+            { key: "founder" as const, label: "Abonnés et fondateurs" },
             { key: "pro" as const, label: "Pro" },
             { key: "all" as const, label: "Tout" },
           ].map((filter) => (
@@ -5951,7 +5951,7 @@ export function AdminDashboardPage() {
               <div>
                 <p className="bb-eyebrow">Clients</p>
                 <h2 className="bb-display mt-2 text-2xl font-semibold text-white">
-                  Bibliotheque rapide
+                  Bibliothèque rapide
                 </h2>
               </div>
               <div className="bb-pill border-white/12 bg-white/[0.04] text-white/70">
@@ -6056,7 +6056,7 @@ export function AdminDashboardPage() {
                             </span>
                           </div>
                           <p className="mt-1 text-sm text-white/50">
-                            {client.vehicleModel || "Véhicule non renseigne"}
+                            {client.vehicleModel || "Véhicule non renseigné"}
                           </p>
                           <div className="mt-2 flex flex-wrap gap-2">
                             <span className="bb-pill border-white/10 bg-white/[0.03] text-white/40">
@@ -6115,7 +6115,7 @@ export function AdminDashboardPage() {
                       return (
                         <>
                           <button
-                            aria-label="Client precedent"
+                            aria-label="Client précédent"
                             className="bb-icon-btn h-9 w-9"
                             disabled={idx <= 0}
                             onClick={() => {
@@ -6199,7 +6199,7 @@ export function AdminDashboardPage() {
                           {fullClientName(managedClient)}
                         </h3>
                         <p className="mt-1 text-sm text-white/55">
-                          {managedClient.vehicleModel || "Véhicule non renseigne"}
+                          {managedClient.vehicleModel || "Véhicule non renseigné"}
                         </p>
                       </div>
                       <div className="rounded-[20px] border border-white/10 bg-black/20 px-4 py-3 text-right">
@@ -6222,7 +6222,7 @@ export function AdminDashboardPage() {
                         </div>
                       )}
                       {!managedClient.phone && (
-                        <p className="text-sm text-white/35">Téléphone non renseigne</p>
+                        <p className="text-sm text-white/35">Téléphone non renseigné</p>
                       )}
                       {managedClient.email && (
                         <div className="flex items-center gap-3">
@@ -6231,7 +6231,7 @@ export function AdminDashboardPage() {
                         </div>
                       )}
                       {!managedClient.email && (
-                        <p className="text-sm text-white/35">Email non renseigne</p>
+                        <p className="text-sm text-white/35">Email non renseigné</p>
                       )}
                       <p className="text-sm text-white/45">
                         {[
@@ -6241,7 +6241,7 @@ export function AdminDashboardPage() {
                           managedClient.city,
                         ]
                           .filter(Boolean)
-                          .join(", ") || "Adresse non renseignee"}
+                          .join(", ") || "Adresse non renseignée"}
                       </p>
                     </div>
 
@@ -6378,6 +6378,22 @@ export function AdminDashboardPage() {
                     )}
                   </div>
 
+                  {(selectedClient?.subscriptions ?? []).filter(isLive).map((subscription) => (
+                    <Link
+                      className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[18px] border border-accent/30 bg-accent/[0.07] p-5"
+                      key={subscription.id}
+                      to="/admin/abonnements"
+                    >
+                      <span>
+                        <span className="block text-lg font-semibold text-white">{subscription.planName}, {formatMoneyCents(subscription.priceCents)}</span>
+                        <span className="mt-1 block text-sm text-white/60">{subscription.vehicleLabel}, engagement jusqu&apos;au {longDate(subscription.commitmentEnd)}</span>
+                      </span>
+                      <span className="text-sm text-accentSoft">
+                        {subscription.status === "past_due" ? "Paiement refusé" : subscription.nextCharge ? `Prochain débit le ${longDate(subscription.nextCharge.on)}` : "Arrêt programmé"}
+                      </span>
+                    </Link>
+                  ))}
+
                   {/* Fidélité + conditions */}
                   <div className="mt-4 grid gap-4 md:grid-cols-2">
                     <div className="rounded-[18px] border border-white/10 bg-white/[0.03] p-5">
@@ -6396,8 +6412,8 @@ export function AdminDashboardPage() {
                       </p>
                       {managedClient.reviewBoxRewardLabel && (
                         <p className="mt-3 rounded-[16px] border border-accent/25 bg-accent/[0.06] px-3 py-2 text-sm text-white/75">
-                          <span className="font-semibold text-accentSoft">Box avis gagnee :</span>{" "}
-                          {managedClient.reviewBoxRewardLabel} — a remettre au prochain passage.
+                          <span className="font-semibold text-accentSoft">Box avis gagnée :</span>{" "}
+                          {managedClient.reviewBoxRewardLabel} — à remettre au prochain passage.
                         </p>
                       )}
                     </div>
@@ -6405,11 +6421,11 @@ export function AdminDashboardPage() {
                     <div className="rounded-[18px] border border-white/10 bg-white/[0.03] p-5">
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div>
-                          <p className="bb-eyebrow">Conditions & récap</p>
+                          <p className="bb-eyebrow">Conditions</p>
                           <p className="mt-2 text-lg font-semibold text-white">
                             {managedClientTermsAccepted
-                              ? "Conditions acceptees"
-                              : "Conditions non acceptees"}
+                              ? "Conditions acceptées"
+                              : "Conditions non acceptées"}
                           </p>
                         </div>
                         <div
@@ -6426,10 +6442,7 @@ export function AdminDashboardPage() {
 
                       <div className="mt-4 space-y-3 text-sm text-white/55">
                         <p>
-                          Conditions acceptees le: {formatUnixDateTimeFR(managedClient.termsAcceptedAt)}
-                        </p>
-                        <p>
-                          Dernier recap envoye: {formatUnixDateTimeFR(managedClient.formulaRecapSentAt)}
+                          Conditions acceptées le: {formatUnixDateTimeFR(managedClient.termsAcceptedAt)}
                         </p>
                         <p>
                           {managedClient.email
@@ -6443,7 +6456,7 @@ export function AdminDashboardPage() {
                   {/* Qualite vehicule + BC'Coins */}
                   <div className="mt-4 grid gap-4 md:grid-cols-2">
                     <div className="rounded-[18px] border border-white/10 bg-white/[0.03] p-5">
-                      <p className="bb-eyebrow mb-3">Qualite véhicule moyenne</p>
+                      <p className="bb-eyebrow mb-3">Qualité véhicule moyenne</p>
                       <div className="flex items-center gap-3">
                         <div
                           className={cn(
@@ -6461,7 +6474,7 @@ export function AdminDashboardPage() {
                         </div>
                         <p className="text-sm text-white/55">
                           {selectedClient?.cleanliness.averageScore == null
-                            ? `${selectedClient?.cleanliness.total || 0} rendez-vous notes`
+                            ? `${selectedClient?.cleanliness.total || 0} rendez-vous notés`
                             : `Moyenne ${selectedClient.cleanliness.averageScore}/3 sur ${selectedClient.cleanliness.total} rendez-vous`}
                         </p>
                       </div>
@@ -6523,12 +6536,12 @@ export function AdminDashboardPage() {
                           }}
                           type="button"
                         >
-                          {busyPoints ? "Mise a jour..." : "Appliquer l'ajustement"}
+                          {busyPoints ? "Mise à jour..." : "Appliquer l'ajustement"}
                         </button>
                       </div>
 
                       <div className="mt-5 border-t border-white/10 pt-4">
-                        <p className="bb-eyebrow mb-3">Dernieres demandes BC&apos;Coins</p>
+                        <p className="bb-eyebrow mb-3">Dernières demandes BC&apos;Coins</p>
                         <div className="space-y-2">
                           {selectedClient?.rewardRedemptions.length ? (
                             selectedClient.rewardRedemptions.slice(0, 3).map((redemption) => (
@@ -6572,7 +6585,7 @@ export function AdminDashboardPage() {
                             <CalendarClock className="h-5 w-5" />
                           </span>
                           <p className="text-sm text-white/50">
-                            Aucun rendez-vous encore rattache a ce client.
+                            Aucun rendez-vous encore rattaché à ce client.
                           </p>
                         </div>
                       ) : (
@@ -6644,10 +6657,10 @@ export function AdminDashboardPage() {
                             ? "Membre Fondateur"
                             : managedClient.clientType === "pro"
                               ? "Compte professionnel"
-                              : "Membre BBX"}
+                              : "Particulier"}
                         </p>
                         <p className="mt-0.5 text-sm text-white/45">
-                          {managedClient.city || "Ville non renseignee"}
+                          {managedClient.city || "Ville non renseignée"}
                         </p>
                       </div>
                     </div>
@@ -6737,7 +6750,7 @@ export function AdminDashboardPage() {
               <div>
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="max-w-4xl">
-                    <p className="bb-eyebrow">Operations Bryan Cars</p>
+                    <p className="bb-eyebrow">Opérations Bryan Cars</p>
                     <h1 className="bb-title mt-3">{sectionTitle}</h1>
                     <p className="bb-subtitle mt-3 max-w-3xl">{sectionSubtitle}</p>
                   </div>
@@ -6750,6 +6763,8 @@ export function AdminDashboardPage() {
               ? renderAppointmentsPage()
               : adminSection === "devis"
                 ? renderQuotesPage()
+                : adminSection === "subscriptions"
+                  ? <AdminSubscriptions onOverview={setSubscriptionOverview} />
                 : adminSection === "sales"
                   ? renderPartnerSalesPage()
                 : adminSection === "archives"
@@ -6791,7 +6806,7 @@ export function AdminDashboardPage() {
                 <h3 className="bb-display mt-3 text-2xl font-semibold text-white">
                   {profileMode === "new"
                     ? "Nouveau client Bryan Cars"
-                    : "Mettre a jour la fiche"}
+                    : "Mettre à jour la fiche"}
                 </h3>
               </div>
               <button
@@ -6811,7 +6826,7 @@ export function AdminDashboardPage() {
             <div className="mt-6 grid max-h-[70vh] gap-4 overflow-y-auto pr-1 md:grid-cols-2">
               <label className="space-y-2">
                 <span className="text-xs uppercase tracking-[0.16em] text-white/40">
-                  Prenom
+                  Prénom
                 </span>
                 <input
                   className="bb-input"
@@ -6865,8 +6880,8 @@ export function AdminDashboardPage() {
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   {[
-                    { value: "bbx" as const, label: "BBX", clientType: "bbx" as const, isFounder: false },
-                    { value: "founder" as const, label: "Fondateur", clientType: "bbx" as const, isFounder: true },
+                    { value: "bbx" as const, label: "Particulier", clientType: "bbx" as const, isFounder: false },
+                    { value: "founder" as const, label: "Fondateur à vie", clientType: "bbx" as const, isFounder: true },
                     { value: "pro" as const, label: "Pro", clientType: "pro" as const, isFounder: false },
                   ].map((option) => {
                     const selected =
@@ -6906,7 +6921,7 @@ export function AdminDashboardPage() {
                 {((profileDraft.clientType === "bbx" && profileDraft.isFounder) || profileDraft.clientType === "pro") && (
                   <label className="mt-4 block space-y-2">
                     <span className="text-xs uppercase tracking-[0.16em] text-white/40">
-                      Image personnalisee
+                      Image personnalisée
                     </span>
                     <input
                       className="bb-input"
@@ -6916,7 +6931,7 @@ export function AdminDashboardPage() {
                     <p className="text-sm text-white/50">
                       {founderMediaFile
                         ? founderMediaFile.name
-                        : "Ajoutez un visuel premium affiche sur la carte du client."}
+                        : "Ajoutez un visuel premium affiché sur la carte du client."}
                     </p>
                   </label>
                 )}
@@ -6935,7 +6950,7 @@ export function AdminDashboardPage() {
               </label>
               <label className="space-y-2 md:col-span-2">
                 <span className="text-xs uppercase tracking-[0.16em] text-white/40">
-                  Complement
+                  Complément
                 </span>
                 <input
                   className="bb-input"
@@ -6982,16 +6997,12 @@ export function AdminDashboardPage() {
               {profileMode === "edit" && selectedClientData && (
                 <div className="rounded-[18px] border border-white/10 bg-white/[0.03] p-4 md:col-span-2">
                   <p className="text-xs uppercase tracking-[0.16em] text-white/40">
-                    Conditions & récap
+                    Conditions
                   </p>
                   <div className="mt-3 grid gap-3 text-sm text-white/65 md:grid-cols-2">
                     <p>
-                      Conditions acceptees le:{" "}
+                      Conditions acceptées le:{" "}
                       {formatUnixDateTimeFR(selectedClientData.termsAcceptedAt)}
-                    </p>
-                    <p>
-                      Dernier recap envoye:{" "}
-                      {formatUnixDateTimeFR(selectedClientData.formulaRecapSentAt)}
                     </p>
                   </div>
                 </div>
@@ -7079,7 +7090,7 @@ export function AdminDashboardPage() {
           </div>
         )}
         <button
-          aria-label="Acces rapide"
+          aria-label="Accès rapide"
           className="inline-grid h-14 w-14 place-items-center rounded-full bg-accent text-[var(--bb-button-ink)] shadow-[0_16px_44px_rgb(var(--bb-accent-rgb)/0.5)] transition active:scale-95"
           onClick={() => setFabOpen((open) => !open)}
           type="button"

@@ -3,7 +3,7 @@ const { db, nowUnix } = require("./index");
 const BC_REWARDS = [
   {
     key: "hydrophobic-glass",
-    label: "Traitement hydrophobe vitres longue duree",
+    label: "Traitement hydrophobe vitres longue durée",
     pointsCost: 300,
   },
   {
@@ -13,7 +13,7 @@ const BC_REWARDS = [
   },
   {
     key: "nfc-keychain",
-    label: "Porte-cles NFC Bryan Cars",
+    label: "Porte-clés NFC Bryan Cars",
     pointsCost: 500,
   },
   {
@@ -33,7 +33,7 @@ const BC_REWARDS = [
   },
   {
     key: "gift-card-100",
-    label: "Bon d'achat Bryan Cars 100 EUR",
+    label: "Bon d'achat Bryan Cars 100 €",
     pointsCost: 2000,
   },
   {
@@ -43,7 +43,7 @@ const BC_REWARDS = [
   },
   {
     key: "premium-reward",
-    label: "Recompense exceptionnelle premium",
+    label: "Récompense exceptionnelle premium",
     pointsCost: 5000,
   },
 ];

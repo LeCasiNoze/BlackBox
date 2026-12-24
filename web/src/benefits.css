@@ -15,20 +15,6 @@
 .benefits-progress > span { display:block; height:100%; background:linear-gradient(90deg,var(--bb-accent),rgb(var(--bb-secondary-rgb))); border-radius:inherit; transition:width .5s; }
 .benefits-progress-caption { display:flex; justify-content:space-between; gap:12px; margin-top:12px; font-size:12px; color:#ffffff80; }
 .benefits-progress-caption b { color:var(--bb-accent-soft); }
-.benefits-membership { display:flex; align-items:center; gap:22px; padding:26px; border:1px solid #48dda13d; border-radius:22px; background:radial-gradient(ellipse at 0 0,#48dda115,transparent 65%),#151d1b; }
-.benefits-membership-mark { display:grid; place-items:center; flex-shrink:0; height:66px; width:58px; border:1px solid #48dda14d; border-radius:18px 18px 24px 24px; background:linear-gradient(135deg,#48dda125,#48dda105); color:#70e9b7; }
-.benefits-membership-copy { flex:1; min-width:0; }
-.benefits-membership-copy .bc-kicker { color:#9ce9c8; font-size:10px; }
-.benefits-membership h2 { font-size:22px; font-weight:600; letter-spacing:-.025em; line-height:1.25; margin-top:8px; }
-.benefits-perks { display:flex; flex-wrap:wrap; gap:10px 16px; margin-top:16px; }
-.benefits-perks span { display:flex; gap:6px; align-items:center; color:#c2d2cc; font-size:11px; }
-.benefits-perks svg { color:#70e9b7; flex-shrink:0; }
-.benefits-membership-action { display:grid; gap:8px; flex-shrink:0; }
-.benefits-membership-action .bb-button-brand { background:#70e9b7; color:#10281d; }
-.benefits-price { font-size:25px; font-weight:650; letter-spacing:-.03em; }
-.benefits-price span { font-size:12px; font-weight:400; color:#9eafa8; margin-left:6px; }
-.benefits-remaining { font-size:10px; color:#a6bdb3; }
-.benefits-member-active { display:flex; align-items:center; gap:8px; font-size:12px; color:#70e9b7; border:1px solid #48dda13d; padding:9px 12px; border-radius:20px; }
 .benefits-catalog-bar { display:flex; align-items:center; justify-content:space-between; gap:16px; }
 .benefits-catalog-bar .bc-segmented { display:flex; }
 .benefits-catalog-bar .bc-segment span { margin-left:6px; font-size:10px; opacity:.65; }
@@ -59,14 +45,7 @@
 .benefits-status[data-status="processed"] { color:#70e9b7; background:#70e9b718; }
 .benefits-status[data-status="cancelled"] { color:#b8bcc0; background:#ffffff08; }
 @media(hover:hover) and (prefers-reduced-motion:no-preference) { .benefits-reward:hover { border-color:rgb(var(--bb-accent-rgb)/.4); box-shadow:0 10px 30px -20px rgb(var(--bb-accent-rgb)/.3); } .benefits-reward:hover .benefits-reward-art > span { transform:translateY(-3px) rotate(-4deg); } }
-@media(max-width:900px) { .benefits-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .benefits-membership { flex-wrap:wrap; } .benefits-membership-action { width:100%; grid-template-columns:1fr auto; align-items:center; } .benefits-remaining { grid-column:1/-1; } }
-@media(max-width:540px) { .benefits-dashboard { gap:18px; } .benefits-overview { grid-template-columns:1fr; gap:12px; } .benefits-balance,.benefits-next { padding:22px; } .benefits-next h2 { font-size:18px; margin:12px 0 18px; } .benefits-membership { padding:20px; gap:14px; } .benefits-membership h2 { font-size:20px; } .benefits-membership-mark { width:42px; height:50px; border-radius:12px; } .benefits-membership-copy { flex-basis:calc(100% - 60px); } .benefits-perks { gap:8px; } .benefits-membership-action { grid-template-columns:1fr; } .benefits-grid { gap:10px; } .benefits-reward-art { height:88px; } .benefits-reward-art > span { height:48px; width:48px; border-radius:14px; } .benefits-reward-content { padding:12px; gap:12px; } .benefits-reward h3 { font-size:13px; } .benefits-reward button { padding:10px 7px; font-size:10px; } .benefits-reward-cost { font-size:10px; } .benefits-catalog-bar { flex-wrap:wrap; gap:8px; } .benefits-catalog-bar .bc-segmented { width:100%; } .benefits-catalog-bar .bc-segment { flex:1; padding-inline:8px; font-size:12px; } .benefits-heading > button { padding:10px; font-size:11px; } .benefits-redemption { flex-wrap:wrap; padding:16px; } .benefits-status { margin-left:60px; } }
+@media(max-width:900px) { .benefits-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:540px) { .benefits-dashboard { gap:18px; } .benefits-overview { grid-template-columns:1fr; gap:12px; } .benefits-balance,.benefits-next { padding:22px; } .benefits-next h2 { font-size:18px; margin:12px 0 18px; } .benefits-grid { gap:10px; } .benefits-reward-art { height:88px; } .benefits-reward-art > span { height:48px; width:48px; border-radius:14px; } .benefits-reward-content { padding:12px; gap:12px; } .benefits-reward h3 { font-size:13px; } .benefits-reward button { padding:10px 7px; font-size:10px; } .benefits-reward-cost { font-size:10px; } .benefits-catalog-bar { flex-wrap:wrap; gap:8px; } .benefits-catalog-bar .bc-segmented { width:100%; } .benefits-catalog-bar .bc-segment { flex:1; padding-inline:8px; font-size:12px; } .benefits-heading > button { padding:10px; font-size:11px; } .benefits-redemption { flex-wrap:wrap; padding:16px; } .benefits-status { margin-left:60px; } }
 @media(prefers-reduced-motion:reduce) { .benefits-reward,.benefits-owned { animation:none; } .benefits-progress > span,.benefits-reward-art > span { transition:none; } }
 
-.founder-enrollment { background:#090e0deb; }
-.founder-enrollment > .bb-surface-strong { border-color:#48dda140; background:linear-gradient(140deg,#48dda10c,transparent 65%),#141b18; }
-.founder-enrollment-perks > div { padding:12px; border-radius:16px; }
-.founder-enrollment-perks > div p + p { font-size:12px; line-height:1.5; }
-.founder-enrollment-payment { position:sticky; bottom:-24px; padding:14px 0 2px; background:#141b18; }
-.founder-enrollment-payment .bb-button-brand { background:#70e9b7; color:#10261d; }
-@media(min-width:541px) { .founder-enrollment-perks { grid-template-columns:repeat(2,minmax(0,1fr)); } }

@@ -2,7 +2,7 @@ const SERVICE_CATEGORIES = [
   { key: "complete", label: "Complet & Detailing", order: 1 },
   { key: "exterior", label: "Extérieur", order: 2 },
   { key: "interior", label: "Intérieur", order: 3 },
-  { key: "founder", label: "Entretien régulier — Fondateurs", order: 4 },
+  { key: "founder", label: "Entretien régulier, abonnés", order: 4 },
 ];
 
 const SERVICE_CATALOG = [

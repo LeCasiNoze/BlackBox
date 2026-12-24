@@ -12,11 +12,6 @@ const {
 } = require("../config/subscriptionPlans");
 const { cancelAppointmentAndRefund, getAppointmentById } = require("../db/appointments");
 const { getClientByEmail, getClientById, getClientBySlugOrCardCode } = require("../db/clients");
-const {
-  answerQuoteRequest,
-  createQuoteRequest,
-  getActiveQuoteRequestForClient,
-} = require("../db/quoteRequests");
 const { getSetting, getStudioSettings, setSetting } = require("../db/settings");
 const { consumeSignupCode, createSignupCode } = require("../db/signup_codes");
 const {
@@ -132,11 +127,10 @@ function ownSubscription(clientId, subscriptionId, res) {
 }
 
 router.get("/plans", (_req, res) => {
-  const { carePrices, openingDays } = getStudioSettings();
+  const { openingDays } = getStudioSettings();
   return res.json({
     ok: true,
     plans: publicPlans(),
-    carePrices,
     openingDays,
     commitmentMonths: COMMITMENT_MONTHS,
     withdrawalDays: WITHDRAWAL_DAYS,
@@ -264,39 +258,6 @@ router.post("/portal/:card/:id/card", async (req, res) => {
     console.error("[ABO] nouvelle carte:", error);
     return res.status(502).json({ ok: false, error: "sumup_checkout_failed" });
   }
-});
-
-// Soin supplementaire au tarif normal : il suit ensuite le parcours habituel
-// d'un devis (paiement SumUp puis choix du creneau).
-router.post("/portal/:card/:id/extra-care", (req, res) => {
-  const client = portalClient(req, res);
-  if (!client) return undefined;
-  const subscription = ownSubscription(client.id, req.params.id, res);
-  if (!subscription) return undefined;
-  const plan = getSubscriptionPlan(subscription.plan_key);
-  const priceCents = getStudioSettings().carePrices[plan?.key]?.[subscription.vehicle_size];
-  if (subscription.status !== "active") {
-    return res.status(409).json({ ok: false, error: "subscription_not_active" });
-  }
-  if (!priceCents) return res.status(409).json({ ok: false, error: "price_on_quote" });
-  if (getActiveQuoteRequestForClient(client.id)) {
-    return res.status(409).json({ ok: false, error: "quote_already_exists" });
-  }
-  const vehicle = getVehicleById(subscription.vehicle_id);
-  const quoteId = createQuoteRequest({
-    clientId: client.id,
-    description: "Soin supplémentaire de l'abonnement",
-    serviceItems: [
-      { key: `care-${plan.key}`, category: "subscription", label: plan.careLabel, founderOnly: false },
-    ],
-    vehicleId: vehicle?.id || null,
-    vehicleLabel: vehicle?.label || subscription.vehicle_label,
-    vehicleModel: vehicle?.model || subscription.vehicle_label,
-    vehiclePlate: vehicle?.plate || null,
-    vehicleConditionScore: null,
-  });
-  answerQuoteRequest(quoteId, { estimatedPriceCents: priceCents });
-  return res.status(201).json({ ok: true, quoteId, priceCents });
 });
 
 // ── Verification par e-mail ────────────────────────────────────────────────

@@ -1,18 +1,8 @@
 import * as React from "react";
-import {
-  ArrowRight,
-  Camera,
-  CarFront,
-  Check,
-  CheckCircle2,
-  Loader2,
-  LockKeyhole,
-  Phone,
-  ShieldCheck,
-  Sparkles,
-  X,
-} from "lucide-react";
+import { Check, ImagePlus, Loader2, X } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
+
+import { SiteShell } from "../site/Shell";
 
 type SalesForfait = {
   key: string;
@@ -59,7 +49,7 @@ export function SalesPrepPage() {
   const [acceptedTerms, setAcceptedTerms] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const formRef = React.useRef<HTMLElement | null>(null);
+  const formRef = React.useRef<HTMLFormElement | null>(null);
 
   React.useEffect(() => {
     let active = true;
@@ -89,7 +79,7 @@ export function SalesPrepPage() {
 
   function chooseForfait(key: string) {
     setSelectedKey(key);
-    window.setTimeout(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+    window.setTimeout(() => formRef.current?.querySelector(".sales-form")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
   }
 
   function selectImages(event: React.ChangeEvent<HTMLInputElement>) {
@@ -115,7 +105,8 @@ export function SalesPrepPage() {
     });
   }
 
-  async function submit() {
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
     if (!selected || busy) return;
     setBusy(true);
     setError(null);
@@ -158,13 +149,17 @@ export function SalesPrepPage() {
   }
 
   if (loading) {
-    return <main className="grid min-h-screen place-items-center bg-[#050505] text-white/70"><Loader2 className="h-7 w-7 animate-spin text-[#e8c98a]" /></main>;
+    return <SiteShell><div className="site-wrap page-head"><p className="muted" role="status"><Loader2 className="spin" /> Chargement des forfaits</p></div></SiteShell>;
   }
   if (fatalError || !data) {
     return (
-      <main className="grid min-h-screen place-items-center bg-[#050505] px-5 text-center">
-        <div><CarFront className="mx-auto h-12 w-12 text-[#e8c98a]" /><h1 className="mt-5 text-2xl font-black text-white">Page indisponible</h1><p className="mt-2 text-sm text-white/55">Le lien utilisé n&apos;est plus disponible. Contactez Bryan Cars pour obtenir le bon accès.</p><Link className="mt-6 inline-flex text-sm font-bold text-[#e8c98a]" to="/">Découvrir Bryan Cars</Link></div>
-      </main>
+      <SiteShell>
+        <div className="site-wrap page-head">
+          <h1>Ce lien n'est plus disponible</h1>
+          <p className="lead">Contactez Bryan Cars pour obtenir le bon accès.</p>
+          <div className="actions page-head-actions"><Link className="btn btn-gold" to="/">Aller à l'accueil</Link></div>
+        </div>
+      </SiteShell>
     );
   }
 
@@ -179,55 +174,60 @@ export function SalesPrepPage() {
   );
 
   return (
-    <div className="sales-page min-h-screen bg-[#050505] text-white">
-      <header className="relative overflow-hidden border-b border-[#e8c98a]/18 bg-[radial-gradient(circle_at_78%_5%,rgba(232,201,138,0.17),transparent_32%),linear-gradient(150deg,#050505,#101010)] px-4 pb-14 pt-8 sm:px-6 sm:pb-20">
-        <div className="pointer-events-none absolute inset-0 opacity-30 [background-image:linear-gradient(rgba(255,255,255,.035)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,.035)_1px,transparent_1px)] [background-size:42px_42px]" />
-        <div className="relative mx-auto max-w-6xl">
-          <div className="flex items-center justify-between gap-4"><img alt="Bryan Cars Detailing" className="h-12 w-auto" src="/bryan-cars-logo.png" /><span className="rounded-full border border-[#e8c98a]/30 bg-[#e8c98a]/8 px-3 py-2 text-[10px] font-black uppercase tracking-[0.16em] text-[#f4dca0]">{data.partner ? `via ${data.partner.label}` : "Accès direct"}</span></div>
-          <div className="mt-14 max-w-3xl">
-            <p className="text-xs font-black uppercase tracking-[0.28em] text-[#e8c98a]">Préparation esthétique automobile</p>
-            <h1 className="mt-4 text-4xl font-black uppercase leading-[0.95] tracking-[-0.03em] sm:text-7xl">Préparez votre véhicule<br /><span className="text-[#e8c98a]">pour vendre mieux</span></h1>
-            <p className="mt-6 max-w-2xl text-sm leading-7 text-white/60 sm:text-base">Choisissez la préparation adaptée, transmettez les informations du véhicule et payez en ligne. Bryan Cars vous contacte ensuite pour finaliser l&apos;intervention.</p>
-          </div>
-          <div className="mt-8 grid max-w-2xl grid-cols-3 gap-2 text-center text-[10px] font-bold uppercase tracking-[0.1em] text-white/55 sm:text-xs">{[[Camera,"Photos"],[Phone,"Contact rapide"],[ShieldCheck,"Paiement sécurisé"]].map(([Icon,label]) => { const ItemIcon = Icon as typeof Camera; return <div className="border border-white/10 bg-white/[0.035] p-3" key={String(label)}><ItemIcon className="mx-auto mb-2 h-4 w-4 text-[#e8c98a]" />{String(label)}</div>; })}</div>
-        </div>
-      </header>
+    <SiteShell>
+      <div className="site-wrap page-head">
+        <h1>Préparez votre voiture pour la vente</h1>
+        <p className="lead">
+          Choisissez la préparation, envoyez quelques photos et réglez en ligne. Bryan Cars vous contacte ensuite pour fixer le rendez-vous.
+          {data.partner && ` Vous venez de la part de ${data.partner.label}.`}
+        </p>
+      </div>
+      <form className="site-wrap sales" onSubmit={(event) => void submit(event)} ref={formRef}>
+        <fieldset className="sales-choices">
+          <legend className="sr-only">Votre préparation</legend>
+          {data.forfaits.map((forfait) => (
+            <label className="plan" data-checked={selectedKey === forfait.key || undefined} key={forfait.key}>
+              <input checked={selectedKey === forfait.key} className="sr-only" name="forfait" onChange={() => chooseForfait(forfait.key)} type="radio" />
+              <h2 className="sales-title">{forfait.label}</h2>
+              <p className="plan-price">{forfait.startingAt && "à partir de "}<strong>{formatMoney(forfait.priceCents, forfait.currency)}</strong></p>
+              <p className="muted">{forfait.tagline}</p>
+              <ul className="plan-features">{forfait.features.map((feature) => <li key={feature}><Check aria-hidden="true" />{feature}</li>)}</ul>
+            </label>
+          ))}
+        </fieldset>
+        <p className="muted">Les forfaits « à partir de » sont encaissés à leur prix de base. Si l&apos;état de la voiture demande un complément, il vous est proposé à part et reste à accepter.</p>
 
-      <main className="mx-auto max-w-6xl space-y-16 px-4 py-12 sm:px-6 sm:py-16">
-        <section>
-          <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-xs font-black uppercase tracking-[0.2em] text-[#e8c98a]">01 — Choisissez</p><h2 className="mt-2 text-3xl font-black uppercase">Votre préparation</h2></div><p className="max-w-md text-sm leading-6 text-white/50">Des forfaits pensés pour rendre un véhicule plus attractif dès les photos et les premières visites.</p></div>
-          <div className="mt-8 grid gap-3 lg:grid-cols-2">
-            {data.forfaits.map((forfait, index) => {
-              const active = selectedKey === forfait.key;
-              return (
-                <button className={`group relative overflow-hidden border p-5 text-left transition sm:p-6 ${active ? "border-[#e8c98a] bg-[#e8c98a]/10 shadow-[0_20px_70px_rgba(232,201,138,.12)]" : "border-white/10 bg-[#0d0d0d] hover:border-[#e8c98a]/45"}`} key={forfait.key} onClick={() => chooseForfait(forfait.key)} type="button">
-                  <div className="flex items-start gap-4"><span className={`grid h-11 w-11 shrink-0 place-items-center border text-lg font-black ${active ? "border-[#e8c98a] bg-[#e8c98a] text-black" : "border-[#e8c98a]/28 text-[#e8c98a]"}`}>{index + 1}</span><div className="min-w-0 flex-1"><div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-xl font-black uppercase text-white">{forfait.label}</h3><p className="mt-1 text-xs leading-5 text-white/50">{forfait.tagline}</p></div><p className="shrink-0 text-right text-2xl font-black text-[#e8c98a]">{forfait.startingAt && <span className="block text-[9px] uppercase tracking-wider text-white/45">À partir de</span>}{formatMoney(forfait.priceCents, forfait.currency)}</p></div><ul className="mt-4 grid gap-1.5 sm:grid-cols-2">{forfait.features.map((feature) => <li className="flex items-start gap-2 text-xs text-white/65" key={feature}><Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#e8c98a]" />{feature}</li>)}</ul></div></div>
-                  {active && <span className="absolute right-3 top-3 grid h-6 w-6 place-items-center rounded-full bg-[#e8c98a] text-black"><CheckCircle2 className="h-4 w-4" /></span>}
-                </button>
-              );
-            })}
-          </div>
-          <p className="mt-4 text-xs leading-5 text-white/38">Les forfaits à partir de 349 € et 599 € sont encaissés à leur prix de base. Si l&apos;état du véhicule nécessite un complément, il vous sera proposé et devra être accepté séparément.</p>
-        </section>
-
-        <section className="scroll-mt-6 border border-white/12 bg-[#0b0b0b] p-5 sm:p-8" ref={formRef}>
-          <p className="text-xs font-black uppercase tracking-[0.2em] text-[#e8c98a]">02 — Renseignez</p>
-          <div className="mt-2 flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-2xl font-black uppercase sm:text-3xl">Le véhicule et vos coordonnées</h2><p className="mt-2 text-sm text-white/50">Déjà client Bryan Cars ? Utilisez simplement la même adresse e-mail.</p></div>{selected && <span className="border border-[#e8c98a]/30 bg-[#e8c98a]/8 px-3 py-2 text-xs font-bold text-[#f4dca0]">{selected.label} · {formatMoney(selected.priceCents)}</span>}</div>
-          {!selected ? <button className="mt-7 flex w-full items-center justify-center gap-2 border border-[#e8c98a]/30 bg-[#e8c98a]/8 px-5 py-5 text-sm font-bold text-[#e8c98a]" onClick={() => window.scrollTo({ top: 420, behavior: "smooth" })} type="button"><Sparkles className="h-4 w-4" />Choisissez d&apos;abord un forfait</button> : (
-            <div className="mt-7 space-y-5">
-              <div className="grid gap-4 sm:grid-cols-2">
-                {[["customerName","Nom et prénom *","Jean Dupont","text"],["customerEmail","E-mail *","jean@email.com","email"],["customerPhone","Téléphone *","06 12 34 56 78","tel"],["vehicleModel","Véhicule *","Peugeot 3008 GT","text"],["vehiclePlate","Immatriculation","AB-123-CD","text"]].map(([key,label,placeholder,type]) => <label className={key === "vehiclePlate" ? "sm:col-span-2" : ""} key={key}><span className="text-[10px] font-black uppercase tracking-[0.14em] text-white/45">{label}</span><input className="mt-2 w-full border border-white/12 bg-black/45 px-4 py-3.5 text-sm text-white outline-none transition focus:border-[#e8c98a]" onChange={(event) => setForm((current) => ({ ...current, [key]: event.target.value }))} placeholder={placeholder} type={type} value={form[key as keyof typeof form]} /></label>)}
-                <label className="sm:col-span-2"><span className="text-[10px] font-black uppercase tracking-[0.14em] text-white/45">État du véhicule / précision utile</span><textarea className="mt-2 min-h-28 w-full resize-y border border-white/12 bg-black/45 px-4 py-3.5 text-sm text-white outline-none transition focus:border-[#e8c98a]" maxLength={600} onChange={(event) => setForm((current) => ({ ...current, vehicleDetails: event.target.value }))} placeholder="Ex. taches sur la banquette, rayures légères côté conducteur..." value={form.vehicleDetails} /></label>
-              </div>
-              <div><div className="flex items-center justify-between"><div><p className="text-sm font-bold">Photos du véhicule *</p><p className="mt-1 text-xs text-white/45">Au moins une photo, jusqu&apos;à 8.</p></div><span className="text-xs font-bold text-[#e8c98a]">{images.length}/8</span></div><div className="mt-3 grid grid-cols-4 gap-2 sm:grid-cols-8">{images.map((image) => <div className="relative aspect-square overflow-hidden border border-white/12" key={image.id}><img alt="Aperçu du véhicule" className="h-full w-full object-cover" src={image.url} /><button aria-label="Retirer la photo" className="absolute right-1 top-1 grid h-6 w-6 place-items-center rounded-full bg-black/80" onClick={() => removeImage(image.id)} type="button"><X className="h-3.5 w-3.5" /></button></div>)}{images.length < 8 && <label className="grid aspect-square cursor-pointer place-items-center border border-dashed border-[#e8c98a]/40 bg-[#e8c98a]/5 text-[#e8c98a] hover:bg-[#e8c98a]/10"><span className="text-center"><Camera className="mx-auto h-5 w-5" /><span className="mt-1 block text-[8px] font-black uppercase">Ajouter</span></span><input accept="image/*" className="hidden" multiple onChange={selectImages} type="file" /></label>}</div></div>
-              <label className="flex cursor-pointer items-start gap-3 border border-white/10 bg-white/[0.025] p-4 text-xs leading-5 text-white/62"><input checked={acceptedTerms} className="mt-0.5 h-4 w-4 accent-[#e8c98a]" onChange={(event) => setAcceptedTerms(event.target.checked)} type="checkbox" /><span>J&apos;accepte les <Link className="text-[#e8c98a] underline" target="_blank" to="/conditions">conditions générales</Link> et la <Link className="text-[#e8c98a] underline" target="_blank" to="/confidentialite">politique de confidentialité</Link>.</span></label>
-              {error && <p className="border border-rose-400/30 bg-rose-400/10 p-3 text-sm text-rose-100">{error}</p>}
-              <button className="flex w-full items-center justify-center gap-2 bg-[#e8c98a] px-6 py-4 text-sm font-black uppercase tracking-[0.12em] text-black transition hover:bg-[#f4dca0] disabled:cursor-not-allowed disabled:opacity-40" disabled={!valid || busy} onClick={() => void submit()} type="button">{busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <LockKeyhole className="h-5 w-5" />}{busy ? "Préparation du paiement..." : `Payer ${formatMoney(selected.priceCents)}`} {!busy && <ArrowRight className="h-5 w-5" />}</button>
-              <p className="flex items-center justify-center gap-2 text-[10px] uppercase tracking-[0.12em] text-white/35"><ShieldCheck className="h-3.5 w-3.5" />Paiement sécurisé par SumUp · vos informations sont transmises à Bryan Cars</p>
+        {selected && (
+          <div className="quote-card sales-form">
+            <h2 className="sales-title">{selected.label}, {formatMoney(selected.priceCents)}</h2>
+            <p className="muted">Déjà client ? Utilisez la même adresse e-mail.</p>
+            <div className="form-pair">
+              {([
+                ["customerName", "Nom et prénom", "Jeanne Martin", "text", "name"],
+                ["customerEmail", "E-mail", "jeanne@email.com", "email", "email"],
+                ["customerPhone", "Téléphone", "06 12 34 56 78", "tel", "tel"],
+                ["vehicleModel", "Marque et modèle", "Peugeot 3008", "text", "off"],
+              ] as const).map(([key, label, placeholder, type, autoComplete]) => (
+                <label key={key}>{label}<input autoComplete={autoComplete} onChange={(event) => setForm((current) => ({ ...current, [key]: event.target.value }))} placeholder={placeholder} required type={type} value={form[key]} /></label>
+              ))}
             </div>
-          )}
-        </section>
-      </main>
-    </div>
+            <label>Immatriculation <small>facultatif</small><input onChange={(event) => setForm((current) => ({ ...current, vehiclePlate: event.target.value }))} placeholder="AB-123-CD" value={form.vehiclePlate} /></label>
+            <label>État de la voiture <small>facultatif</small><textarea maxLength={600} onChange={(event) => setForm((current) => ({ ...current, vehicleDetails: event.target.value }))} placeholder="Taches sur la banquette, rayures légères côté conducteur" rows={3} value={form.vehicleDetails} /></label>
+            <div>
+              <p><strong>Photos de la voiture</strong> <small>une au minimum, huit au plus</small></p>
+              <div className="photo-row">
+                {images.map((image) => (
+                  <div className="photo" key={image.id}><img alt="" src={image.url} /><button aria-label="Retirer la photo" onClick={() => removeImage(image.id)} type="button"><X /></button></div>
+                ))}
+                {images.length < 8 && <label className="photo-add"><ImagePlus aria-hidden="true" />Ajouter<input accept="image/*" aria-label="Ajouter des photos" multiple onChange={selectImages} type="file" /></label>}
+              </div>
+            </div>
+            <label className="check"><input checked={acceptedTerms} onChange={(event) => setAcceptedTerms(event.target.checked)} type="checkbox" /><span>J&apos;accepte les <Link target="_blank" to="/conditions">conditions générales</Link> et la <Link target="_blank" to="/confidentialite">politique de confidentialité</Link>.</span></label>
+            {error && <p className="form-error" role="alert">{error}</p>}
+            <div className="actions"><button className="btn btn-gold" disabled={!valid || busy} type="submit">{busy && <Loader2 className="spin" />}Payer {formatMoney(selected.priceCents)}</button></div>
+          </div>
+        )}
+      </form>
+    </SiteShell>
   );
 }

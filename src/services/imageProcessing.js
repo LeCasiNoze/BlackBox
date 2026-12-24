@@ -37,7 +37,8 @@ async function optimizeUploadedImage(uploadDir, originalFilename, { required = f
   const writePath = samePath ? path.join(uploadDir, `${base}.opt.webp`) : outPath;
 
   try {
-    await sharp(srcPath)
+    // Lu en memoire : sous Windows, sharp garde le fichier ouvert et bloque le renommage.
+    await sharp(await fs.promises.readFile(srcPath))
       .rotate()
       .resize({ width: MAX_SIDE, height: MAX_SIDE, fit: "inside", withoutEnlargement: true })
       .webp({ quality: WEBP_QUALITY })

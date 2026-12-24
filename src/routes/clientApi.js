@@ -1115,7 +1115,6 @@ router.get("/:idOrSlug", (req, res) => {
     rewardRedemptions: isBbxClient(client) ? rewardRedemptions : [],
     paymentsReady: sumupConfigured(),
     subscriptions: listClientSubscriptions(client.id).map(mapSubscription),
-    carePrices: studio.carePrices,
     openingDays: studio.openingDays,
     lastBookableDate: lastBookableDate(client, studio),
     serviceCatalog: SERVICE_CATALOG,
@@ -2501,11 +2500,6 @@ router.post("/:idOrSlug/book", handleBookingUpload, async (req, res) => {
     (existing.status === "requested" || existing.status === "confirmed");
   const canUpdateExisting = isPro && isMineActive;
 
-  const isCareQuote = !!acceptedQuote?.serviceItems.some((item) => item.key.startsWith("care-"));
-  if (!isPro && !includedWash && !isCareQuote && acceptedQuotePhotoUrls.length === 0) {
-    return res.status(400).json({ ok: false, error: "photos_required" });
-  }
-
   if (existing && !canUpdateExisting && existing.status !== "cancelled") {
     return res.status(409).json({ ok: false, error: "slot_taken" });
   }
@@ -2599,10 +2593,7 @@ router.post("/:idOrSlug/book", handleBookingUpload, async (req, res) => {
           eveDropOff: req.body?.eveDropOff === "true",
         });
         if (includedWash) {
-          finalizeIncludedAppointment(
-            createdId,
-            studio.carePrices[includedPlan.key][includedWash.vehicle_size],
-          );
+          finalizeIncludedAppointment(createdId);
           if (!bookWash(includedWash.id, createdId)) throw new Error("no_included_care");
         }
         if (acceptedQuote) {

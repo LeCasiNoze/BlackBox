@@ -178,7 +178,7 @@ export function DrawModal({ eventId, eventTitle, onClose, onFinished }: DrawModa
           <span className="bb-pill border-accent/30 bg-accent/10 text-accentSoft">
             {participants.length} participant{participants.length > 1 ? "s" : ""}
           </span>
-          <button aria-label="Plein ecran" className="bb-icon-btn" onClick={toggleFullscreen} type="button">
+          <button aria-label="Plein écran" className="bb-icon-btn" onClick={toggleFullscreen} type="button">
             {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
           </button>
           <button aria-label="Fermer" className="bb-icon-btn" onClick={onClose} type="button">
@@ -277,11 +277,11 @@ export function DrawModal({ eventId, eventTitle, onClose, onFinished }: DrawModa
             </div>
 
             {eligible.length === 0 && participants.length > 0 && (
-              <p className="mt-5 text-sm text-white/55">Tous les participants ont ete tires.</p>
+              <p className="mt-5 text-sm text-white/55">Tous les participants ont été tirés.</p>
             )}
             {participants.length === 0 && (
               <p className="mt-5 text-sm text-amber-200/80">
-                Aucun participant. Ajoute des noms avant le tirage (panneau Evenements).
+                Aucun participant. Ajoute des noms avant le tirage (panneau Événements).
               </p>
             )}
           </>
@@ -321,7 +321,7 @@ export function DrawModal({ eventId, eventTitle, onClose, onFinished }: DrawModa
             }}
             type="button"
           >
-            {finishing ? "..." : "Terminer l'evenement"}
+            {finishing ? "..." : "Terminer l'événement"}
           </button>
         )}
       </div>

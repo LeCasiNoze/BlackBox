@@ -130,10 +130,10 @@ export function ForfaitPayPage() {
       if (json.error === "sumup_not_ready") {
         setActionError("Le paiement en ligne n'est pas encore disponible. Contactez l'agence.");
       } else {
-        setActionError("Impossible d'ouvrir le paiement pour le moment. Reessayez.");
+        setActionError("Impossible d'ouvrir le paiement pour le moment. Réessayez.");
       }
     } catch {
-      setActionError("Erreur reseau pendant l'ouverture du paiement.");
+      setActionError("Erreur réseau pendant l'ouverture du paiement.");
     } finally {
       setPaying(false);
     }
@@ -150,7 +150,7 @@ export function ForfaitPayPage() {
         <header className="flex items-center gap-3">
           <img alt="Bryan Cars" className="h-10 w-auto opacity-90" src="/bryan-cars-logo.png" />
           <div>
-            <p className="bb-eyebrow">Paiement securise</p>
+            <p className="bb-eyebrow">Paiement sécurisé</p>
             <p className="text-sm text-white/60">Bryan Cars</p>
           </div>
         </header>
@@ -194,8 +194,8 @@ export function ForfaitPayPage() {
                 <h1 className="bb-title-xl mt-5 text-2xl">Paiement confirmé</h1>
                 <p className="mt-3 text-sm leading-6 text-white/62">
                   Votre forfait <span className="font-semibold text-white">{order.forfaitLabel}</span>{" "}
-                  est regle{order.paidAt ? ` (${formatPaidAt(order.paidAt)})` : ""}. L'agence et
-                  Bryan Cars en sont informes.
+                  est réglé{order.paidAt ? ` (${formatPaidAt(order.paidAt)})` : ""}. L'agence et
+                  Bryan Cars en sont informés.
                 </p>
                 <div className="mt-6 rounded-[20px] border border-white/10 bg-white/[0.03] p-4 text-left">
                   <div className="flex items-center justify-between">
@@ -211,7 +211,7 @@ export function ForfaitPayPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="bb-pill border-[#e8c98a]/30 bg-[#e8c98a]/10 text-white">
                     <Sparkles className="h-3.5 w-3.5 text-[#e8c98a]" />
-                    Forfait esthetique
+                    Forfait esthétique
                   </span>
                   {order.partnerLabel && (
                     <span className="bb-pill border-white/12 bg-white/[0.04] text-white/72">
@@ -248,7 +248,7 @@ export function ForfaitPayPage() {
 
                 {(order.status === "failed" || order.status === "expired") && (
                   <p className="mt-6 rounded-2xl border border-[#ff7d89]/25 bg-[#ff7d89]/10 p-3 text-sm text-[#ffb3ba]">
-                    Le paiement précédent n'a pas abouti. Vous pouvez reessayer ci-dessous.
+                    Le paiement précédent n'a pas abouti. Vous pouvez réessayer ci-dessous.
                   </p>
                 )}
 
@@ -277,7 +277,7 @@ export function ForfaitPayPage() {
 
                 {!paymentsReady && (
                   <p className="mt-3 text-center text-xs text-white/50">
-                    Paiement en ligne momentanement indisponible.
+                    Paiement en ligne momentanément indisponible.
                   </p>
                 )}
                 {actionError && (
@@ -286,7 +286,7 @@ export function ForfaitPayPage() {
 
                 <p className="mt-5 flex items-center justify-center gap-2 text-xs text-white/45">
                   <ShieldCheck className="h-3.5 w-3.5" />
-                  Paiement securise par SumUp
+                  Paiement sécurisé par SumUp
                 </p>
               </article>
             )}

@@ -1,4 +1,4 @@
-export type DayStatus = "free" | "mine" | "busy" | "done";
+export type DayStatus = "free" | "mine" | "busy" | "done" | "closed" | "later";
 export type AppointmentSlot = "morning" | "afternoon";
 export type AppointmentLocation = "atelier" | "domicile";
 export type AppointmentStatus =
@@ -81,6 +81,11 @@ export function formatDateFR(dateStr: string, options: DateLabelOptions = {}) {
   });
 }
 
+/** Date sans l'année imposée par formatDateFR. */
+export function frDate(dateStr: string, options: Intl.DateTimeFormatOptions) {
+  return new Date(`${dateStr}T12:00:00`).toLocaleDateString("fr-FR", options);
+}
+
 export function formatUnixDateFR(
   timestamp: number | null | undefined,
   options: DateLabelOptions = {},
@@ -160,7 +165,7 @@ export function slotWindowLabel(slot: AppointmentSlot) {
 
 export function slotLabel(slot: AppointmentSlot) {
   return normalizeAppointmentSlot(slot) === "afternoon"
-    ? "Apres-midi"
+    ? "Après-midi"
     : "Matin";
 }
 
@@ -189,11 +194,11 @@ export function appointmentStatusLabel(status: AppointmentStatus) {
     case "requested":
       return "En attente";
     case "confirmed":
-      return "Confirme";
+      return "Confirmé";
     case "done":
-      return "Effectue";
+      return "Effectué";
     case "cancelled":
-      return "Annule";
+      return "Annulé";
     default:
       return status;
   }
@@ -217,11 +222,11 @@ export function appointmentStatusClasses(status: AppointmentStatus) {
 export function locationLabel(location: AppointmentLocation | null | undefined) {
   switch (location) {
     case "atelier":
-      return "A l'atelier";
+      return "À l'atelier";
     case "domicile":
-      return "A domicile";
+      return "À domicile";
     default:
-      return "Lieu a confirmer";
+      return "Lieu à confirmer";
   }
 }
 
@@ -235,36 +240,6 @@ export function locationClasses(
       return "border-fuchsia-400/35 bg-fuchsia-300/10 text-fuchsia-100";
     default:
       return "border-white/10 bg-white/5 text-white/70";
-  }
-}
-
-export function dayStatusLabel(status: DayStatus) {
-  switch (status) {
-    case "free":
-      return "Disponible";
-    case "mine":
-      return "Reserve";
-    case "busy":
-      return "Occupe";
-    case "done":
-      return "Passe";
-    default:
-      return status;
-  }
-}
-
-export function dayStatusClasses(status: DayStatus) {
-  switch (status) {
-    case "free":
-      return "border-white/10 bg-white/[0.03] text-white hover:border-[#f7b955]/50 hover:bg-[#f7b955]/12";
-    case "mine":
-      return "border-emerald-400/35 bg-emerald-300/12 text-emerald-50 shadow-[0_0_0_1px_rgba(16,185,129,0.15)]";
-    case "busy":
-      return "border-rose-400/25 bg-rose-300/10 text-rose-100";
-    case "done":
-      return "border-sky-400/25 bg-sky-300/10 text-sky-100";
-    default:
-      return "border-white/10 bg-white/[0.03] text-white";
   }
 }
 

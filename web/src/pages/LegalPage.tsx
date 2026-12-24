@@ -1,5 +1,6 @@
 import * as React from "react";
 import { Link } from "react-router-dom";
+import { SiteShell } from "../site/Shell";
 import { TERMS_SECTIONS, TERMS_HIGHLIGHTS, TERMS_UPDATED_LABEL } from "../lib/terms";
 
 type Company = {
@@ -21,21 +22,21 @@ const NAV: Array<{ doc: LegalDoc; to: string; label: string }> = [
   { doc: "mentions", to: "/mentions-legales", label: "Mentions légales" },
   { doc: "confidentialite", to: "/confidentialite", label: "Confidentialité" },
   { doc: "cookies", to: "/cookies", label: "Cookies" },
-  { doc: "conditions", to: "/conditions", label: "Conditions d'utilisation" },
+  { doc: "conditions", to: "/conditions", label: "Conditions générales" },
 ];
 
 const TITLES: Record<LegalDoc, string> = {
   mentions: "Mentions légales",
   confidentialite: "Politique de confidentialité",
   cookies: "Politique de cookies",
-  conditions: "Conditions d'utilisation",
+  conditions: "Conditions générales",
 };
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section className="mt-8">
-      <h2 className="text-lg font-semibold text-white">{title}</h2>
-      <div className="mt-2 space-y-2 text-sm leading-7 text-white/65">{children}</div>
+    <section>
+      <h2>{title}</h2>
+      {children}
     </section>
   );
 }
@@ -44,7 +45,7 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
   if (!value) return null;
   return (
     <p>
-      <span className="text-white/45">{label} : </span>
+      <span className="muted">{label} : </span>
       {value}
     </p>
   );
@@ -72,38 +73,17 @@ export function LegalPage({ doc }: { doc: LegalDoc }) {
   const publisher = c?.publisher || "";
 
   return (
-    <div className="legal-page min-h-dvh bg-[#05070b] px-4 py-10 text-white/80">
-      <div className="mx-auto max-w-3xl">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <Link
-            className="text-sm text-white/55 transition hover:text-white"
-            to="/"
-          >
-            ← Retour à l'accueil
-          </Link>
-          <p className="text-xs uppercase tracking-[0.2em] text-white/35">{brand}</p>
-        </div>
-
-        <h1 className="mt-6 text-2xl font-bold text-white md:text-3xl">{TITLES[doc]}</h1>
-
-        <nav className="mt-4 flex flex-wrap gap-2">
+    <SiteShell>
+      <div className="site-wrap page-head">
+        <h1>{TITLES[doc]}</h1>
+      </div>
+      <div className="site-wrap legal">
+        <nav aria-label="Documents">
           {NAV.map((item) => (
-            <Link
-              className={
-                item.doc === doc
-                  ? "rounded-full border border-accent/40 bg-accent/10 px-3 py-1.5 text-xs font-semibold text-accent"
-                  : "rounded-full border border-white/12 bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-white/60 transition hover:border-white/25 hover:text-white"
-              }
-              aria-current={item.doc === doc ? "page" : undefined}
-              key={item.doc}
-              to={item.to}
-            >
-              {item.label}
-            </Link>
+            <Link aria-current={item.doc === doc ? "page" : undefined} key={item.doc} to={item.to}>{item.label}</Link>
           ))}
         </nav>
-
-        <div className="mt-6 rounded-2xl border border-white/10 bg-white/[0.02] p-5 md:p-7">
+        <div>
           {doc === "mentions" && (
             <>
               <Section title="Éditeur du site">
@@ -118,7 +98,7 @@ export function LegalPage({ doc }: { doc: LegalDoc }) {
                   value={
                     <>
                       {contactEmail && (
-                        <a className="text-accent" href={`mailto:${contactEmail}`}>
+                        <a href={`mailto:${contactEmail}`}>
                           {contactEmail}
                         </a>
                       )}
@@ -138,7 +118,6 @@ export function LegalPage({ doc }: { doc: LegalDoc }) {
                   Le site est hébergé par Render Services, Inc., 525 Brannan Street,
                   Suite 300, San Francisco, CA 94107, États-Unis —{" "}
                   <a
-                    className="text-accent"
                     href="https://render.com"
                     rel="noreferrer"
                     target="_blank"
@@ -160,11 +139,11 @@ export function LegalPage({ doc }: { doc: LegalDoc }) {
               <Section title="Données personnelles">
                 <p>
                   Le traitement de vos données personnelles est décrit dans notre{" "}
-                  <Link className="text-accent" to="/confidentialite">
+                  <Link to="/confidentialite">
                     politique de confidentialité
                   </Link>
                   . L'usage des cookies est détaillé dans la{" "}
-                  <Link className="text-accent" to="/cookies">
+                  <Link to="/cookies">
                     politique de cookies
                   </Link>
                   .
@@ -181,7 +160,7 @@ export function LegalPage({ doc }: { doc: LegalDoc }) {
                   {c?.address ? `, ${[c.address, c.city].filter(Boolean).join(", ")}` : ""}. Pour
                   toute question relative à vos données :{" "}
                   {contactEmail ? (
-                    <a className="text-accent" href={`mailto:${contactEmail}`}>
+                    <a href={`mailto:${contactEmail}`}>
                       {contactEmail}
                     </a>
                   ) : (
@@ -193,7 +172,7 @@ export function LegalPage({ doc }: { doc: LegalDoc }) {
 
               <Section title="Données collectées">
                 <p>Dans le cadre de la gestion de votre compte et de nos prestations :</p>
-                <ul className="ml-4 list-disc space-y-1">
+                <ul>
                   <li>Identité : nom, prénom, éventuellement société.</li>
                   <li>Coordonnées : e-mail, téléphone, adresse.</li>
                   <li>Véhicule : modèle, plaque, informations utiles à la prestation.</li>
@@ -201,17 +180,18 @@ export function LegalPage({ doc }: { doc: LegalDoc }) {
                     Rendez-vous et prestations : réservations, photos, notes, avis, historique.
                   </li>
                   <li>
-                    Paiement : géré par notre prestataire SumUp. Nous ne stockons aucune
-                    donnée bancaire.
+                    Paiement : géré par notre prestataire SumUp, qui enregistre la carte des
+                    abonnés. Nous gardons un identifiant de paiement, le type de carte et ses
+                    quatre derniers chiffres, jamais le numéro complet.
                   </li>
                   <li>Notifications : abonnement (facultatif) aux notifications push.</li>
                 </ul>
               </Section>
 
               <Section title="Finalités et base légale">
-                <ul className="ml-4 list-disc space-y-1">
+                <ul>
                   <li>
-                    Gestion du compte, des rendez-vous, devis et prestations —{" "}
+                    Gestion du compte, des abonnements, rendez-vous, devis et prestations —{" "}
                     <em>exécution du contrat</em>.
                   </li>
                   <li>
@@ -232,7 +212,7 @@ export function LegalPage({ doc }: { doc: LegalDoc }) {
                   Vos données ne sont jamais vendues. Elles peuvent être traitées par nos
                   sous-traitants techniques, uniquement pour les besoins du service :
                 </p>
-                <ul className="ml-4 list-disc space-y-1">
+                <ul>
                   <li>SumUp — paiement en ligne sécurisé.</li>
                   <li>Brevo — envoi des e-mails transactionnels.</li>
                   <li>Render — hébergement de l'application.</li>
@@ -245,7 +225,7 @@ export function LegalPage({ doc }: { doc: LegalDoc }) {
               </Section>
 
               <Section title="Durées de conservation">
-                <ul className="ml-4 list-disc space-y-1">
+                <ul>
                   <li>
                     Compte et données client : pendant la durée de la relation, puis jusqu'à 3
                     ans après le dernier contact, avant suppression ou anonymisation.
@@ -262,7 +242,7 @@ export function LegalPage({ doc }: { doc: LegalDoc }) {
                   d'effacement, de limitation, d'opposition et de portabilité de vos données.
                   Vous pouvez les exercer en écrivant à{" "}
                   {contactEmail ? (
-                    <a className="text-accent" href={`mailto:${contactEmail}`}>
+                    <a href={`mailto:${contactEmail}`}>
                       {contactEmail}
                     </a>
                   ) : (
@@ -273,7 +253,6 @@ export function LegalPage({ doc }: { doc: LegalDoc }) {
                 <p>
                   Vous pouvez également introduire une réclamation auprès de la CNIL —{" "}
                   <a
-                    className="text-accent"
                     href="https://www.cnil.fr"
                     rel="noreferrer"
                     target="_blank"
@@ -298,27 +277,30 @@ export function LegalPage({ doc }: { doc: LegalDoc }) {
             <>
               <Section title="Cookies strictement nécessaires">
                 <p>
-                  Ce site utilise uniquement des cookies et technologies de stockage
-                  strictement nécessaires à son bon fonctionnement :
+                  Ces éléments sont indispensables au fonctionnement du site :
                 </p>
-                <ul className="ml-4 list-disc space-y-1">
+                <ul>
                   <li>
                     un cookie de session pour maintenir la connexion à l'espace
                     administrateur ;
                   </li>
                   <li>
-                    un stockage local technique pour mémoriser certaines préférences
-                    d'affichage (par exemple l'affichage d'un bandeau de notifications).
+                    un cookie valable 30 minutes pour gérer un abonnement après vérification
+                    de l'adresse e-mail ;
+                  </li>
+                  <li>
+                    un stockage local pour mémoriser certaines préférences d'affichage (par
+                    exemple la fermeture d'un bandeau).
                   </li>
                 </ul>
               </Section>
 
-              <Section title="Aucun traceur">
+              <Section title="Mesure d'audience">
                 <p>
-                  Nous n'utilisons <strong>aucun</strong> cookie de mesure d'audience, de
-                  publicité ou de traçage tiers. Conformément aux recommandations de la CNIL,
-                  ces cookies strictement nécessaires ne requièrent pas votre consentement :
-                  aucune bannière de consentement n'est donc nécessaire.
+                  Le site compte ses visites avec un numéro tiré au hasard, enregistré dans
+                  votre navigateur. Il ne contient ni votre nom ni votre adresse e-mail, et il
+                  n'est transmis à aucun tiers. Le site n'utilise ni cookie publicitaire, ni
+                  traceur d'un autre site.
                 </p>
               </Section>
 
@@ -342,9 +324,9 @@ export function LegalPage({ doc }: { doc: LegalDoc }) {
 
           {doc === "conditions" && (
             <>
-              <p className="text-xs text-white/40">Dernière mise à jour : {TERMS_UPDATED_LABEL}</p>
+              <p className="muted">Dernière mise à jour : {TERMS_UPDATED_LABEL}</p>
               <Section title="En bref">
-                <ul className="ml-4 list-disc space-y-1">
+                <ul>
                   {TERMS_HIGHLIGHTS.map((h) => (
                     <li key={h}>{h}</li>
                   ))}
@@ -360,11 +342,7 @@ export function LegalPage({ doc }: { doc: LegalDoc }) {
             </>
           )}
         </div>
-
-        <p className="mt-6 text-center text-xs text-white/30">
-          {brand} — Document mis à disposition à titre d'information.
-        </p>
       </div>
-    </div>
+    </SiteShell>
   );
 }

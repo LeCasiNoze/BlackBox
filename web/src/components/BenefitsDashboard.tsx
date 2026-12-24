@@ -1,28 +1,12 @@
 import { useState } from "react";
-import { ArrowRight, Check, Crown, Gift, History, LockKeyhole, Sparkles } from "lucide-react";
+import { ArrowRight, Check, Gift, History, LockKeyhole, Sparkles } from "lucide-react";
 
 type Reward = { key: string; label: string; pointsCost: number };
 type Redemption = { id: number; rewardLabel: string; pointsCost: number; status: "requested" | "processed" | "cancelled"; createdAt: number };
 
-export function FounderAccessCard({ founder, remaining, onJoin }: { founder: boolean; remaining?: number; onJoin: () => void }) {
-  return <article className="benefits-membership" data-member={founder}>
-    <div className="benefits-membership-mark" aria-hidden="true"><Crown /></div>
-    <div className="benefits-membership-copy">
-      <p className="bc-kicker">{founder ? "Votre accès Fondateur" : "Le programme Fondateur"}</p>
-      <h2>{founder ? "Vous faites partie des premiers." : "Passez au statut Fondateur."}</h2>
-      <div className="benefits-perks"><span><Check size={14} /> Entretien réservé</span><span><Check size={14} /> BC’Coins ×2</span><span><Check size={14} /> Annulation flexible</span></div>
-    </div>
-    <div className="benefits-membership-action">{founder ? <span className="benefits-member-active"><Check size={16} /> Accès actif</span> : <>
-      <div className="benefits-price">49,90 € <span>à vie</span></div>
-      <button type="button" className="bb-button-brand" onClick={onJoin} disabled={remaining === 0}>{remaining === 0 ? "Programme complet" : "Devenir Fondateur"}<ArrowRight size={16} /></button>
-      {typeof remaining === "number" && remaining > 0 && <span className="benefits-remaining">{remaining} place{remaining > 1 ? "s" : ""} disponible{remaining > 1 ? "s" : ""}</span>}
-    </>}</div>
-  </article>;
-}
-
-export function BenefitsDashboard({ founder, points, pending, remaining, rewards, redemptions, busyKey, onJoin, onRedeem, onHistory, formatDate, statusLabel }: {
-  founder: boolean; points: number; pending: number; remaining?: number; rewards: Reward[]; redemptions: Redemption[]; busyKey: string | null;
-  onJoin: () => void; onRedeem: (reward: Reward) => void; onHistory: () => void; formatDate: (date: number) => string; statusLabel: (status: Redemption["status"]) => string;
+export function BenefitsDashboard({ doubled, points, pending, rewards, redemptions, busyKey, onSubscribe, onRedeem, onHistory, formatDate, statusLabel }: {
+  doubled: boolean; points: number; pending: number; rewards: Reward[]; redemptions: Redemption[]; busyKey: string | null;
+  onSubscribe: () => void; onRedeem: (reward: Reward) => void; onHistory: () => void; formatDate: (date: number) => string; statusLabel: (status: Redemption["status"]) => string;
 }) {
   const [tab, setTab] = useState<"catalog" | "mine">("catalog");
   const [availableOnly, setAvailableOnly] = useState(false);
@@ -34,10 +18,13 @@ export function BenefitsDashboard({ founder, points, pending, remaining, rewards
   return <section className="client-rewards benefits-dashboard">
     <header className="benefits-heading"><div><p className="bc-kicker"><Gift size={15} /> Votre fidélité</p><h1>Mes <span>avantages</span></h1></div><button className="bb-button-ghost" onClick={onHistory} type="button"><History size={16} /> Historique</button></header>
     <div className="benefits-overview">
-      <article className="benefits-balance"><div className="benefits-balance-top"><span>BC’Coins disponibles</span><span className="bb-pill">{founder ? "Fondateur · ×2" : "Membre BBX"}</span></div><strong>{points.toLocaleString("fr-FR")}</strong><p>{pending > 0 ? `+ ${pending.toLocaleString("fr-FR")} en attente de validation` : "Votre solde fidélité"}</p><div className="benefits-balance-bottom"><Gift size={18} /><span>{available.length} récompense{available.length > 1 ? "s" : ""} accessible{available.length > 1 ? "s" : ""}</span></div></article>
+      <article className="benefits-balance"><div className="benefits-balance-top"><span>BC’Coins disponibles</span>{doubled && <span className="bb-pill">Gains doublés</span>}</div><strong>{points.toLocaleString("fr-FR")}</strong><p>{pending > 0 ? `+ ${pending.toLocaleString("fr-FR")} en attente de validation` : "Votre solde fidélité"}</p><div className="benefits-balance-bottom"><Gift size={18} /><span>{available.length} récompense{available.length > 1 ? "s" : ""} accessible{available.length > 1 ? "s" : ""}</span></div></article>
       <article className="benefits-next"><span className="bc-kicker">{next ? "Votre prochain palier" : "Votre fidélité récompensée"}</span><h2>{next?.label ?? (sorted.length ? "Toutes les récompenses sont à votre portée." : "Le catalogue arrive bientôt.")}</h2>{next && <><div className="benefits-progress" role="progressbar" aria-label="Progression vers la prochaine récompense" aria-valuemin={0} aria-valuemax={next.pointsCost} aria-valuenow={Math.max(0, points)}><span style={{ width: `${progress}%` }} /></div><div className="benefits-progress-caption"><span>Encore <b>{next.pointsCost - points}</b> BC’Coins</span><span>{next.pointsCost.toLocaleString("fr-FR")}</span></div></>}</article>
     </div>
-    <FounderAccessCard founder={founder} remaining={remaining} onJoin={onJoin} />
+    {!doubled && <div className="pane pane-row">
+      <p><strong>Vos BC’Coins comptent double avec un abonnement.</strong> <span className="muted">Chaque paiement en rapporte deux fois plus.</span></p>
+      <button className="btn btn-line btn-small" onClick={onSubscribe} type="button">Voir les abonnements</button>
+    </div>}
     <div className="benefits-catalog-bar"><div className="bc-segmented"><button type="button" className={`bc-segment ${tab === "catalog" ? "bc-segment-active" : ""}`} aria-pressed={tab === "catalog"} onClick={() => setTab("catalog")}>Le catalogue <span>{rewards.length}</span></button><button type="button" className={`bc-segment ${tab === "mine" ? "bc-segment-active" : ""}`} aria-pressed={tab === "mine"} onClick={() => setTab("mine")}>Mes récompenses <span>{redemptions.length}</span></button></div>{tab === "catalog" && <button type="button" className="benefits-filter" aria-pressed={availableOnly} onClick={() => setAvailableOnly(value => !value)}><span aria-hidden="true">{availableOnly && <Check size={12} />}</span> À ma portée</button>}</div>
     {tab === "catalog" ? <div className="benefits-grid" key="catalog">{shown.length ? shown.map((reward,index) => {
       const unlocked = reward.pointsCost <= points;

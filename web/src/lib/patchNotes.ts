@@ -1,7 +1,7 @@
 // Version applicative + notes de version (changelog) affichees dans l'admin.
 // A tenir a jour a chaque livraison. La plus recente en premier.
 
-export const APP_VERSION = "1.45.0";
+export const APP_VERSION = "2.0.0";
 
 export type PatchNote = {
   version: string;
@@ -11,6 +11,20 @@ export type PatchNote = {
 };
 
 export const PATCH_NOTES: PatchNote[] = [
+  {
+    version: "2.0.0",
+    date: "2026-12-24",
+    title: "Abonnements et nouveau site",
+    changes: [
+      "Quatre abonnements de 12 mois : BC Essential, BC Signature, BC Privilège et BC Black Edition. La carte est débitée par SumUp à chaque échéance, et chaque échéance donne un soin à 0 €.",
+      "Nouvelle rubrique Abonnements dans l'admin : débits, paiements refusés, demandes d'arrêt, remboursements à faire, suppléments grand gabarit et jours d'ouverture.",
+      "Les crédits et l'achat du statut Fondateur disparaissent. Un abonné est fondateur ; les fondateurs à vie le restent.",
+      "Tout soin hors abonnement passe par un devis, y compris un deuxième lavage dans la même période.",
+      "Un seul lieu, l'atelier, du mardi au samedi, une voiture le matin et une l'après-midi, avec dépôt possible la veille au soir.",
+      "Site public, espace client et admin redessinés, avec une page Abonnements, une page pour résilier en ligne et des conditions générales réécrites.",
+      "Correction : les e-mails de confirmation, de fin de prestation et de report envoyés aux clients ne partaient plus.",
+    ],
+  },
   { version: "1.45.0", date: "2026-10-22", title: "Finition Atelier", changes: ["Nouvelle finition graphique des espaces BBX, Fondateur, Pro et administration : surfaces, navigation, tableaux, formulaires et boutons.", "Accueil public retravaillé, galerie et écrans secondaires harmonisés ; couleurs des comptes conservées.", "Adaptations mobiles et réduction des animations selon les préférences du système. Les règles métier restent inchangées."] },
   { version: "1.44.1", date: "2026-10-22", title: "Photos obligatoires pour les devis", changes: ["Au moins une photo exploitable est requise sur la landing et dans le portail client.", "La validation serveur interdit les demandes sans photo ; l’inscription seule reste inchangée."] },
   {

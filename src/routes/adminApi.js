@@ -703,7 +703,16 @@ router.get("/test-email", async (_req, res) => {
 // ── Devis : liste des demandes d'estimation (en attente en premier) ─────────
 router.get("/quotes", (_req, res) => {
   try {
-    return res.json({ ok: true, quotes: listQuoteRequestsForAdmin() });
+    // Un devis se chiffre au-dessus de l'abonnement : l'admin doit voir le repere.
+    const quotes = listQuoteRequestsForAdmin().map((quote) => {
+      const live = listSubscriptionsByClient(quote.client.id).find((item) => item.status !== "ended");
+      const plan = live && getSubscriptionPlan(live.plan_key);
+      return {
+        ...quote,
+        subscriber: plan ? { planName: plan.name, priceCents: live.base_price_cents + live.surcharge_cents } : null,
+      };
+    });
+    return res.json({ ok: true, quotes });
   } catch (error) {
     console.error("[adminApi] GET /quotes:", error);
     return res.status(500).json({ ok: false, error: "server_error" });

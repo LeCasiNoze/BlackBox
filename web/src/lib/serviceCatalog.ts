@@ -14,7 +14,6 @@ export const SERVICE_CATEGORIES: ServiceCategory[] = [
   { key: "complete", label: "Complet & Detailing", order: 1 },
   { key: "exterior", label: "Extérieur", order: 2 },
   { key: "interior", label: "Intérieur", order: 3 },
-  { key: "founder", label: "Entretien Fondateur", order: 4 },
 ];
 
 const items: Array<Omit<ServiceCatalogItem, "popular" | "founderOnly" | "imageUrl"> & Partial<Pick<ServiceCatalogItem, "popular" | "founderOnly">>> = [
@@ -48,9 +47,6 @@ const items: Array<Omit<ServiceCatalogItem, "popular" | "founderOnly" | "imageUr
   { key: "fabric-waterproofing", category: "interior", subcategory: "Protections intérieures", label: "Protection Imperméabilisante Tissus" },
   { key: "leather-ceramic", category: "interior", subcategory: "Protections intérieures", label: "Protection Céramique Cuir" },
   { key: "alcantara-waterproofing", category: "interior", subcategory: "Protections intérieures", label: "Protection Imperméabilisante Alcantara" },
-  { key: "founder-interior", category: "founder", subcategory: "Entretien Fondateur", label: "Entretien Intérieur", founderOnly: true },
-  { key: "founder-exterior", category: "founder", subcategory: "Entretien Fondateur", label: "Entretien Extérieur", founderOnly: true },
-  { key: "founder-complete", category: "founder", subcategory: "Entretien Fondateur", label: "Entretien Complet — Intérieur & Extérieur", founderOnly: true },
 ];
 
 export const SERVICE_CATALOG: ServiceCatalogItem[] = items.map((item) => ({

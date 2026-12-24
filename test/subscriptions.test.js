@@ -217,12 +217,12 @@ test("soin inclus : reserve, annule, rendu, puis utilise ; retractation rembours
       status: "confirmed",
       priceStatus: "approved",
     });
-    appointments.finalizeIncludedAppointment(created, 24999);
+    appointments.finalizeIncludedAppointment(created);
     assert.equal(subs.bookWash(wash.id, created), 1);
     return created;
   };
   const first = book();
-  assert.equal(appointments.getAppointmentById(first).standard_price_cents, 24999);
+  assert.equal(appointments.getAppointmentById(first).approved_price_cents, 0);
   assert.equal(subs.listUsableWashes(client.id, day).length, 0);
   assert.equal(subs.bookWash(wash.id, first), 0);
   appointments.cancelAppointmentAndRefund(first);

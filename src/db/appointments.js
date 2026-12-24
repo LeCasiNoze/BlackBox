@@ -549,15 +549,14 @@ function cancelAppointmentAndRefund(id, { byWorkshop = false } = {}) {
   })();
 }
 
-// Soin compris dans un abonnement : le tarif normal reste affiche barre, rien
-// n'est du.
-function finalizeIncludedAppointment(id, normalPriceCents) {
+// Soin compris dans un abonnement : rien n'est du.
+function finalizeIncludedAppointment(id) {
   db.prepare(
     `UPDATE appointments
-     SET standard_price_cents = ?, approved_price_cents = 0, amount_paid_cents = 0,
+     SET approved_price_cents = 0, amount_paid_cents = 0,
          price_status = 'approved', status = 'confirmed', quote_expires_at = NULL, updated_at = ?
      WHERE id = ?`,
-  ).run(normalPriceCents, nowUnix(), id);
+  ).run(nowUnix(), id);
 }
 
 function updateAppointmentTimeForClient(clientId, dateStr, time, clientNote, slot, location, vehicleId) {

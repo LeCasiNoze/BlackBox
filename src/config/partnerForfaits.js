@@ -1,7 +1,7 @@
 // Forfaits esthetiques proposes par les agences partenaires
 // (ex: Agence Automobiliere Louhans x Bryan Cars).
 //
-// Tarifs fixes, sans lien avec les credits/formules ni les BC'Coins: ce sont
+// Tarifs fixes, sans lien avec les abonnements ni les BC'Coins: ce sont
 // des prestations ponctuelles payees a l'unite par le client final via un lien
 // SumUp genere par l'agence (compte pro).
 const DEFAULT_CURRENCY = "EUR";
@@ -13,18 +13,18 @@ const PARTNER_FORFAITS = [
     priceCents: 5900,
     tagline: "Mise au propre rapide pour shooting et annonce",
     features: [
-      "Lavage exterieur",
+      "Lavage extérieur",
       "Aspiration rapide",
-      "Depoussierage interieur",
+      "Dépoussiérage intérieur",
     ],
   },
   {
     key: "preparation-vente",
-    label: "Preparation Vente",
+    label: "Préparation Vente",
     priceCents: 9900,
-    tagline: "Nettoyage interieur et exterieur de presentation",
+    tagline: "Nettoyage intérieur et extérieur de présentation",
     features: [
-      "Nettoyage interieur & exterieur",
+      "Nettoyage intérieur & extérieur",
       "Plastiques",
       "Vitres",
       "Jantes & pneus",
@@ -35,25 +35,25 @@ const PARTNER_FORFAITS = [
     key: "nettoyage-approfondi",
     label: "Nettoyage Approfondi",
     priceCents: 19900,
-    tagline: "Travail plus pousse interieur et exterieur",
+    tagline: "Travail plus poussé intérieur et extérieur",
     features: [
-      "Interieur approfondi",
-      "Exterieur soigne",
+      "Intérieur approfondi",
+      "Extérieur soigné",
       "Jantes & pneus",
-      "Decontamination adaptee",
+      "Décontamination adaptée",
       "Finitions",
     ],
   },
   {
     key: "renovation-carrosserie",
-    label: "Renovation Carrosserie",
+    label: "Rénovation Carrosserie",
     priceCents: 34900,
     startingAt: true,
-    tagline: "Decontamination, polissage et correction legere",
+    tagline: "Décontamination, polissage et correction légère",
     features: [
-      "Decontamination carrosserie",
+      "Décontamination carrosserie",
       "Polissage",
-      "Attenuation des defauts legers",
+      "Atténuation des défauts légers",
       "Protection",
     ],
   },
@@ -62,14 +62,14 @@ const PARTNER_FORFAITS = [
     label: "Prestige Complet",
     priceCents: 59900,
     startingAt: true,
-    tagline: "La preparation totale pour sublimer votre vehicule",
+    tagline: "La préparation totale pour sublimer votre véhicule",
     features: [
-      "Interieur approfondi",
-      "Exterieur complet",
-      "Decontamination carrosserie",
+      "Intérieur approfondi",
+      "Extérieur complet",
+      "Décontamination carrosserie",
       "Polissage",
       "Protection",
-      "Finitions detaillees",
+      "Finitions détaillées",
     ],
   },
 ];
