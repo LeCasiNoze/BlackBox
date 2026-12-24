@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const { db, nowUnix } = require("./index");
 
 function normalizeEmail(email) {
@@ -8,7 +9,7 @@ function createSignupCode({ email, payload, ttlMinutes = 20 }) {
   const normalizedEmail = normalizeEmail(email);
   if (!normalizedEmail) return null;
 
-  const code = String(Math.floor(100000 + Math.random() * 900000));
+  const code = String(crypto.randomInt(100000, 1000000));
   const now = nowUnix();
   const expiresAt = now + Math.max(5, ttlMinutes) * 60;
 

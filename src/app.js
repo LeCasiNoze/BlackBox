@@ -19,6 +19,7 @@ const {
 
 const authRoutes = require("./routes/auth");
 const clientApiRoutes = require("./routes/clientApi");
+const clientSessionRoutes = require("./routes/clientSession");
 const adminApiRoutes = require("./routes/adminApi");
 const paymentRoutes = require("./routes/payments");
 const subscriptionRoutes = require("./routes/subscriptions");
@@ -101,6 +102,7 @@ app.use(express.json());
 
 app.use("/uploads", express.static(UPLOADS_DIR));
 
+app.use("/api/client/session", clientSessionRoutes);
 app.use("/api/client", clientApiRoutes);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/subscriptions", subscriptionRoutes);

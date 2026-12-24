@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Loader2, X } from "lucide-react";
 
 import { MediaDialog } from "../components/MediaDialog";
+import { LoginForm } from "./LoginForm";
 import { euros, everyLabel, postJson, requestJson, trackLandingEvent } from "./api";
 import type { Plan } from "./api";
 
@@ -36,12 +37,6 @@ export function AccountDialog({ mode: initialMode, plan, onClose }: { mode: Mode
     }
   }
 
-  const findPortal = () =>
-    run(async () => {
-      const { portalUrl } = await postJson<{ portalUrl: string }>("/api/client/public/find-portal", { email: fields.email });
-      navigate(portalTarget(portalUrl, plan));
-    }, () => "Aucun espace n'existe avec cette adresse. Vérifiez-la ou créez votre espace.");
-
   const requestCode = () =>
     run(async () => {
       const payload = new FormData();
@@ -56,15 +51,20 @@ export function AccountDialog({ mode: initialMode, plan, onClose }: { mode: Mode
         ? "Cette invitation est réservée aux nouveaux clients. Ouvrez plutôt votre espace existant."
         : reason === "invalid_email"
           ? "Cette adresse e-mail n'est pas valide."
+          : reason === "too_many_attempts"
+            ? "Trop d'essais. Réessayez dans 15 minutes."
           : "Le code n'a pas pu être envoyé. Réessayez dans un instant.");
 
   const verifyCode = () =>
     run(async () => {
       const { portalUrl } = await postJson<{ portalUrl: string }>("/api/client/signup/verify", { email: fields.email, code });
       navigate(portalTarget(portalUrl, plan));
-    }, () => "Ce code est faux ou a expiré. Vous pouvez en demander un nouveau.");
+    }, (reason) =>
+      reason === "too_many_attempts"
+        ? "Trop d'essais. Réessayez dans 15 minutes."
+        : "Ce code est faux ou a expiré. Vous pouvez en demander un nouveau.");
 
-  const title = step === "code" ? "Entrez votre code" : mode === "signup" ? "Créer mon espace" : "Ouvrir mon espace";
+  const title = mode === "login" ? "Ouvrir mon espace" : step === "code" ? "Entrez votre code" : "Créer mon espace";
 
   return (
     <MediaDialog className="site-dialog" label={title} onClose={onClose}>
@@ -81,39 +81,34 @@ export function AccountDialog({ mode: initialMode, plan, onClose }: { mode: Mode
           </p>
         )}
 
-        {step === "form" ? (
-          <form onSubmit={(event) => { event.preventDefault(); void (mode === "signup" ? requestCode() : findPortal()); }}>
+        {mode === "login" ? (
+          <>
+            <LoginForm onOpen={(portalUrl) => navigate(portalTarget(portalUrl, plan))} />
+            <button className="link" onClick={() => setMode("signup")} type="button">Je n'ai pas encore d'espace</button>
+          </>
+        ) : step === "form" ? (
+          <form onSubmit={(event) => { event.preventDefault(); void requestCode(); }}>
             <p className="muted">
-              {mode === "login"
-                ? "Entrez l'adresse e-mail de votre compte."
-                : plan
-                  ? "Votre espace d'abord, puis votre voiture et votre carte. Rien n'est débité avant votre accord."
-                  : "Vous y retrouverez vos rendez-vous, vos factures et vos devis."}
+              {plan
+                ? "Votre espace d'abord, puis votre voiture et votre carte. Rien n'est débité avant votre accord."
+                : "Vous y retrouverez vos rendez-vous, vos factures et vos devis."}
             </p>
-            {mode === "signup" && (
-              <div className="form-pair">
-                <label>Prénom<input autoComplete="given-name" onChange={set("firstName")} required value={fields.firstName} /></label>
-                <label>Nom<input autoComplete="family-name" onChange={set("lastName")} required value={fields.lastName} /></label>
-              </div>
-            )}
+            <div className="form-pair">
+              <label>Prénom<input autoComplete="given-name" onChange={set("firstName")} required value={fields.firstName} /></label>
+              <label>Nom<input autoComplete="family-name" onChange={set("lastName")} required value={fields.lastName} /></label>
+            </div>
             <label>E-mail<input autoComplete="email" onChange={set("email")} required type="email" value={fields.email} /></label>
-            {mode === "signup" && (
-              <>
-                <label>Téléphone <small>facultatif</small><input autoComplete="tel" onChange={set("phone")} type="tel" value={fields.phone} /></label>
-                <label className="check">
-                  <input required type="checkbox" />
-                  <span>J'accepte les <a href="/conditions" target="_blank">conditions générales</a> et la <a href="/confidentialite" target="_blank">politique de confidentialité</a>.</span>
-                </label>
-              </>
-            )}
+            <label>Téléphone <small>facultatif</small><input autoComplete="tel" onChange={set("phone")} type="tel" value={fields.phone} /></label>
+            <label className="check">
+              <input required type="checkbox" />
+              <span>J'accepte les <a href="/conditions" target="_blank">conditions générales</a> et la <a href="/confidentialite" target="_blank">politique de confidentialité</a>.</span>
+            </label>
             {error && <p className="form-error" role="alert">{error}</p>}
             <button className="btn btn-gold" disabled={busy} type="submit">
               {busy && <Loader2 className="spin" />}
-              {mode === "signup" ? "Recevoir mon code" : "Ouvrir mon espace"}
+              Recevoir mon code
             </button>
-            <button className="link" onClick={() => { setError(null); setMode(mode === "signup" ? "login" : "signup"); }} type="button">
-              {mode === "signup" ? "J'ai déjà un espace" : "Je n'ai pas encore d'espace"}
-            </button>
+            <button className="link" onClick={() => { setError(null); setMode("login"); }} type="button">J'ai déjà un espace</button>
           </form>
         ) : (
           <form onSubmit={(event) => { event.preventDefault(); void verifyCode(); }}>

@@ -1,6 +1,8 @@
 import * as React from "react";
 import { Link, useParams } from "react-router-dom";
 
+import { PortalLogin } from "../portal/PortalLogin";
+
 type InvoiceCompany = {
   name: string;
   legalForm: string;
@@ -47,6 +49,7 @@ export function InvoicePage() {
   const { slug, orderId } = useParams<{ slug: string; orderId: string }>();
   const [invoice, setInvoice] = React.useState<InvoiceData | null>(null);
   const [error, setError] = React.useState(false);
+  const [needsLogin, setNeedsLogin] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
 
   React.useEffect(() => {
@@ -58,7 +61,8 @@ export function InvoicePage() {
         );
         const json = await response.json();
         if (!active) return;
-        if (response.ok && json.ok) setInvoice(json.invoice as InvoiceData);
+        if (response.status === 401) setNeedsLogin(true);
+        else if (response.ok && json.ok) setInvoice(json.invoice as InvoiceData);
         else setError(true);
       } catch {
         if (active) setError(true);
@@ -77,6 +81,8 @@ export function InvoicePage() {
       <div className="min-h-dvh bg-neutral-100 p-6 text-neutral-700">Chargement de la facture...</div>
     );
   }
+
+  if (needsLogin) return <PortalLogin />;
 
   if (error || !invoice) {
     return (

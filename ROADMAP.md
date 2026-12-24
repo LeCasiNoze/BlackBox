@@ -10,6 +10,9 @@ l'admin → Hall → « Notes de version »).
 
 ## Fait récemment
 
+- ✅ **Connexion à l'espace client (v2.1.0)** : code reçu par e-mail, session de six mois
+  par appareil, accès direct conservé depuis l'admin. Contrôle unique sur toute adresse
+  qui contient un numéro de client (`src/auth/clientSession.js`).
 - ✅ **Abonnements SumUp et nouveau site (v2.0.0)** : quatre formules de 12 mois,
   débit automatique à chaque échéance, un soin compris par échéance, reporté une
   fois. Crédits et vente du statut Fondateur retirés. Hors abonnement, tout passe

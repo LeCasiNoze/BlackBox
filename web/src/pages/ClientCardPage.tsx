@@ -30,12 +30,14 @@ import {
   Star,
   Trash2,
   UserRound,
+  LogOut,
   X,
 } from "lucide-react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { ImageLightbox, type LightboxImage } from "../components/ImageLightbox";
 import { InstallAppButton } from "../components/InstallAppButton";
+import { PortalLogin } from "../portal/PortalLogin";
 import { PhotoRecommendationDialog } from "../components/PhotoRecommendationDialog";
 import { ServicePicker } from "../components/ServicePicker";
 import { QrCodeImage } from "../components/QrCodeImage";
@@ -73,6 +75,7 @@ import {
 import { downloadIcs, googleCalendarUrl, type CalendarEvent } from "../lib/calendar";
 import { Booking, type BookingRight } from "../portal/Booking";
 import { Overview, type QuoteState } from "../portal/Overview";
+import { postJson } from "../site/api";
 import type { PlanKey } from "../site/api";
 import { SubscriptionView } from "../subscription/SubscriptionView";
 import { isLive, ofMonth, readyWash, type Subscription } from "../subscription/types";
@@ -1148,6 +1151,7 @@ export function ClientCardPage() {
   const [data, setData] = React.useState<ApiResponse | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  const [needsLogin, setNeedsLogin] = React.useState(false);
   const [appointments, setAppointments] = React.useState<ClientAppointment[]>([]);
   const [appointmentsLoading, setAppointmentsLoading] = React.useState(true);
   const [communityItems, setCommunityItems] = React.useState<PublicShowcaseItem[]>([]);
@@ -1307,6 +1311,9 @@ export function ClientCardPage() {
         }
 
         const response = await fetch(url.toString());
+        if (!active) return;
+        setNeedsLogin(response.status === 401);
+        if (response.status === 401) return;
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
         const json = (await response.json()) as ApiResponse;
@@ -3187,6 +3194,10 @@ export function ClientCardPage() {
     );
   }
 
+  if (needsLogin) {
+    return <PortalLogin />;
+  }
+
   if (error || !client || !month) {
     return (
       <div className="bb-shell">
@@ -4434,6 +4445,15 @@ export function ClientCardPage() {
     }
   }
 
+  async function logout() {
+    try {
+      await Promise.all([postJson("/api/client/session/close"), postJson("/api/subscriptions/access/close")]);
+      window.location.assign("/");
+    } catch {
+      showToast("La déconnexion n'a pas abouti. Réessayez dans un instant.");
+    }
+  }
+
   async function shareReferralLink() {
     const referral = data?.referral;
     if (!referral?.shareUrl) return;
@@ -4497,6 +4517,7 @@ export function ClientCardPage() {
         icon: Bell,
         action: () => void handleEnablePush(),
       },
+      { label: "Se déconnecter de cet appareil", icon: LogOut, action: () => void logout() },
     ];
 
     return (

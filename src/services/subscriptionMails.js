@@ -292,7 +292,7 @@ function sendRenewalNotice({ client, subscription, priceCents }) {
   });
 }
 
-async function sendAccessCode({ client, code }) {
+async function sendAccessCode({ client, code, purpose = "subscription" }) {
   return sendBrevoEmail({
     to: [{ email: client.email, name: fallbackClientName(client) }],
     subject: "[Bryan Cars] Votre code de sécurité",
@@ -300,7 +300,9 @@ async function sendAccessCode({ client, code }) {
     html: brandEmailShell({
       eyebrow: "Sécurité",
       title: "Votre code de sécurité",
-      subtitle: "Saisissez ce code pour gérer votre abonnement. Il est valable 15 minutes.",
+      subtitle: `Saisissez ce code pour ${
+        purpose === "portal" ? "ouvrir votre espace client" : "gérer votre abonnement"
+      }. Il est valable 15 minutes.`,
       bodyHtml: `${metricRows([{ label: "Code", value: code }])}${panelCard({
         title: "Vous n'avez rien demandé ?",
         description: "Ignorez cet e-mail : rien ne changera sans ce code.",

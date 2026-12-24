@@ -1,7 +1,7 @@
 // Version applicative + notes de version (changelog) affichees dans l'admin.
 // A tenir a jour a chaque livraison. La plus recente en premier.
 
-export const APP_VERSION = "2.0.0";
+export const APP_VERSION = "2.1.0";
 
 export type PatchNote = {
   version: string;
@@ -11,6 +11,17 @@ export type PatchNote = {
 };
 
 export const PATCH_NOTES: PatchNote[] = [
+  {
+    version: "2.1.0",
+    date: "2026-12-24",
+    title: "Connexion à l'espace client",
+    changes: [
+      "L'espace client s'ouvre désormais avec un code reçu par e-mail. L'appareil reste ensuite connecté six mois ; le client peut se déconnecter depuis Mon compte.",
+      "Un numéro de carte ou un ancien lien ne suffit plus pour voir les coordonnées, les rendez-vous et les factures d'un client. Depuis l'admin, l'ouverture d'une fiche reste directe.",
+      "Un client déjà connu qui se réinscrit avec la même adresse e-mail retrouve son compte au lieu d'en créer un deuxième.",
+      "Un client sans adresse e-mail ne peut pas ouvrir son espace : ajoutez-la dans sa fiche.",
+    ],
+  },
   {
     version: "2.0.0",
     date: "2026-12-24",

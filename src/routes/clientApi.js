@@ -4,6 +4,10 @@ const { optimizeUploadedImage } = require("../services/imageProcessing");
 const path = require("path");
 const router = express.Router();
 
+const { guardClientParam, openClientSession } = require("../auth/clientSession");
+router.param("idOrSlug", guardClientParam);
+const { callerIp, limited } = require("../auth/rateLimit");
+
 const {
   APPOINTMENTS_UPLOAD_DIR,
   PARTNER_ORDERS_UPLOAD_DIR,
@@ -100,7 +104,6 @@ const {
   getAppointmentByDateAndSlot,
   getAppointmentById,
   getAppointmentPhotos,
-  getAppointmentsByDate,
   getAppointmentsForClient,
   getAppointmentsForMonth,
   getPublicAppointmentsFeed,
@@ -196,45 +199,7 @@ const SLOT_END_TIMES = {
   afternoon: "18:00",
 };
 const MAX_BOOKING_IMAGES = 8;
-const PORTAL_LOOKUP_LIMIT = 8;
-const PORTAL_LOOKUP_WINDOW_MS = 15 * 60 * 1000;
-const portalLookupAttempts = new Map();
 const publicOrderAttempts = new Map();
-
-function consumePortalLookupAttempt(req) {
-  const forwardedFor = req.get("x-forwarded-for");
-  const forwardedAddresses =
-    typeof forwardedFor === "string"
-      ? forwardedFor.split(",").map((value) => value.trim()).filter(Boolean)
-      : [];
-  const key =
-    forwardedAddresses[forwardedAddresses.length - 1] ||
-    req.ip ||
-    req.socket?.remoteAddress ||
-    "unknown";
-  const now = Date.now();
-  if (portalLookupAttempts.size > 500) {
-    for (const [storedKey, value] of portalLookupAttempts) {
-      if (value.resetAt <= now) portalLookupAttempts.delete(storedKey);
-    }
-  }
-  const current = portalLookupAttempts.get(key);
-
-  if (!current || current.resetAt <= now) {
-    portalLookupAttempts.set(key, { count: 1, resetAt: now + PORTAL_LOOKUP_WINDOW_MS });
-    return { allowed: true, retryAfterSeconds: 0 };
-  }
-
-  if (current.count >= PORTAL_LOOKUP_LIMIT) {
-    return {
-      allowed: false,
-      retryAfterSeconds: Math.max(1, Math.ceil((current.resetAt - now) / 1000)),
-    };
-  }
-
-  current.count += 1;
-  return { allowed: true, retryAfterSeconds: 0 };
-}
 
 function consumePublicOrderAttempt(req) {
   const key = req.ip || req.socket?.remoteAddress || "unknown";
@@ -909,6 +874,9 @@ router.post("/signup/request-code", handleQuoteUpload, async (req, res) => {
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return res.status(400).json({ ok: false, error: "invalid_email" });
   }
+  if (limited(`signup:${callerIp(req)}`, 10) || limited(`signup:${email}`, 6)) {
+    return res.status(429).json({ ok: false, error: "too_many_attempts" });
+  }
 
   const uploadedImages = Array.isArray(req.files) ? req.files.map((f) => f.filename) : [];
   const requestedQuoteServiceKeys = parseServiceKeys(body.quoteServiceKeys || body.serviceKeys);
@@ -973,8 +941,24 @@ router.post("/signup/request-code", handleQuoteUpload, async (req, res) => {
   return res.json({ ok: true, expiresAt: signup.expiresAt });
 });
 
+// Voiture du devis chez un client deja connu : la sienne si on la reconnait.
+function vehicleFromSignup(clientId, { vehicleModel, vehiclePlate }) {
+  const key = (value) => String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const plate = key(vehiclePlate);
+  const match = listVehiclesByClient(clientId).find((vehicle) =>
+    plate ? key(vehicle.plate) === plate : key(vehicle.model) === key(vehicleModel),
+  );
+  return match || createVehicleForClient(clientId, { model: vehicleModel, plate: vehiclePlate });
+}
+
 router.post("/signup/verify", async (req, res) => {
   const { email, code } = req.body || {};
+  if (
+    limited(`signup-code:${callerIp(req)}`, 10) ||
+    limited(`signup-code:${String(email || "").trim().toLowerCase()}`, 10)
+  ) {
+    return res.status(429).json({ ok: false, error: "too_many_attempts" });
+  }
   const payload = consumeSignupCode(email, code);
   // Un code de gestion d'abonnement ne doit pas pouvoir creer un compte.
   if (!payload || payload.purpose) {
@@ -995,30 +979,49 @@ router.post("/signup/verify", async (req, res) => {
   }
 
   try {
-    const client = createClient(payload);
-    if (payload.referralCode) {
+    // L'e-mail vient d'etre prouve : un client connu retrouve son compte, un
+    // doublon rendrait l'un des deux inaccessible a la connexion.
+    const known = getClientByEmail(payload.email);
+    if (known) {
+      openClientSession(req, res, known);
+      const portalUrl = `/card/${encodeURIComponent(known.slug)}`;
+      if (!needsQuote) {
+        return res.json({ ok: true, client: mapClientPayload(known), portalUrl, welcomeSent: false });
+      }
+      if ((known.client_type || "bbx") !== "bbx") {
+        return res.status(403).json({ ok: false, error: "not_available_for_pro", portalUrl });
+      }
+      if (getActiveQuoteRequestForClient(known.id)) {
+        return res.status(409).json({ ok: false, error: "quote_already_exists", portalUrl });
+      }
+    }
+    const client = known || createClient(payload);
+    if (!known && payload.referralCode) {
       try {
         createReferralForNewClient(payload.referralCode, client.id);
       } catch (referralError) {
         console.error("[API] signup referral:", referralError);
       }
     }
-    // Les conditions sont acceptees a l'inscription (avant le code), on
-    // enregistre l'acceptation des la creation du compte.
-    try {
-      updateClientTermsAcceptance(client.id);
-    } catch (termsError) {
-      console.error("[API] signup terms:", termsError);
-    }
-    // L'email de bienvenue ne doit jamais faire echouer la creation du compte.
     let welcomeSent = false;
-    try {
-      welcomeSent = await sendClientWelcomeEmail(client);
-      if (welcomeSent) {
-        markWelcomeEmailSent(client.id);
+    if (!known) {
+      // Les conditions sont acceptees a l'inscription (avant le code), on
+      // enregistre l'acceptation des la creation du compte.
+      try {
+        updateClientTermsAcceptance(client.id);
+      } catch (termsError) {
+        console.error("[API] signup terms:", termsError);
       }
-    } catch (mailError) {
-      console.error("[API] signup welcome email:", mailError);
+      // L'email de bienvenue ne doit jamais faire echouer la creation du compte.
+      try {
+        welcomeSent = await sendClientWelcomeEmail(client);
+        if (welcomeSent) {
+          markWelcomeEmailSent(client.id);
+        }
+      } catch (mailError) {
+        console.error("[API] signup welcome email:", mailError);
+      }
+      openClientSession(req, res, client);
     }
 
     // Auto-creation de la demande de devis si une description ou des images ont ete fournies
@@ -1028,7 +1031,9 @@ router.post("/signup/verify", async (req, res) => {
       (payload.quoteServiceItems && payload.quoteServiceItems.length > 0)
     ) {
       try {
-        const signupVehicle = getPrimaryVehicleByClientId(client.id);
+        const signupVehicle = known
+          ? vehicleFromSignup(client.id, payload)
+          : getPrimaryVehicleByClientId(client.id);
         const quoteId = createQuoteRequest({
           clientId: client.id,
           description: payload.quoteDescription || null,
@@ -2017,35 +2022,6 @@ router.get("/public/reviews", (_req, res) => {
   }
 });
 
-// ── Espace membre : recherche par email (Landing page) ─────────────────────
-router.post("/public/find-portal", (req, res) => {
-  try {
-    const attempt = consumePortalLookupAttempt(req);
-    if (!attempt.allowed) {
-      res.set("Retry-After", String(attempt.retryAfterSeconds));
-      return res.status(429).json({ ok: false, error: "too_many_attempts" });
-    }
-
-    const email = (req.body?.email || "").toString().trim().toLowerCase();
-    if (!email) {
-      return res.status(400).json({ ok: false, error: "email_required" });
-    }
-
-    const { getClientByEmail } = require("../db/clients");
-    const client = getClientByEmail(email);
-
-    if (!client) {
-      return res.status(404).json({ ok: false, error: "client_not_found" });
-    }
-
-    const portalUrl = client.card_code ? `/card/${client.card_code}` : `/c/${client.slug}`;
-    return res.json({ ok: true, portalUrl });
-  } catch (error) {
-    console.error("[API] find-portal error:", error);
-    return res.status(500).json({ ok: false, error: "server_error" });
-  }
-});
-
 router.get("/:idOrSlug/community", (req, res) => {
   const client = getClientBySlugOrCardCode(req.params.idOrSlug);
   if (!ensurePortalEligible(client, res)) {
@@ -2343,55 +2319,6 @@ router.post(
     });
   },
 );
-
-router.get("/appointments/:date", (req, res) => {
-  const date = req.params.date;
-  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    return res.status(400).json({ ok: false, error: "invalid_date" });
-  }
-
-  const slotParam = req.query.slot;
-  const slot =
-    typeof slotParam === "string" && isValidSlot(slotParam)
-      ? slotParam
-      : slotParam == null
-        ? null
-        : "__invalid__";
-
-  if (slot === "__invalid__") {
-    return res.status(400).json({ ok: false, error: "invalid_slot" });
-  }
-
-  const appointment = slot
-    ? getAppointmentByDateAndSlot(date, slot)
-    : getAppointmentsByDate(date).find((item) => item.status === "done") || null;
-
-  if (!appointment || appointment.status !== "done") {
-    return res.status(404).json({
-      ok: false,
-      error: "appointment_not_found_or_not_done",
-    });
-  }
-
-  return res.json({
-    ok: true,
-    appointment: {
-      id: appointment.id,
-      date: appointment.date,
-      slot: normalizeAppointmentSlot(appointment.slot, appointment.time),
-      time: appointment.time,
-      status: appointment.status,
-      adminNote: appointment.admin_note || null,
-      userRating: appointment.user_rating ?? null,
-      userReview: appointment.user_review ?? null,
-      vehicleModel: appointment.vehicle_model || null,
-      vehiclePlate: appointment.vehicle_plate || null,
-      clientName: appointment.full_name || "Client",
-      location: appointment.location || null,
-      hasPhotos: hasAppointmentPhotos(appointment.id),
-    },
-  });
-});
 
 router.post("/:idOrSlug/book", handleBookingUpload, async (req, res) => {
   const client = getClientBySlugOrCardCode(req.params.idOrSlug);

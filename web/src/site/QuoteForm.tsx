@@ -17,6 +17,9 @@ const ERRORS: Record<string, string> = {
   photos_required: "Ajoutez au moins une photo nette de la voiture.",
   referral_new_clients_only: "Cette invitation est réservée aux nouveaux clients. Ouvrez plutôt votre espace existant.",
   invalid_referral_code: "Ce lien de parrainage n'est plus valide.",
+  quote_already_exists: "Vous avez déjà une demande de devis en cours. Ouvrez votre espace pour la suivre.",
+  not_available_for_pro: "Votre compte professionnel n'utilise pas les devis. Ouvrez votre espace pour réserver.",
+  too_many_attempts: "Trop d'essais. Réessayez dans 15 minutes.",
 };
 
 export function QuoteForm() {

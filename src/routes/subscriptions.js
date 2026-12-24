@@ -3,6 +3,8 @@ const express = require("express");
 const multer = require("multer");
 const path = require("path");
 
+const { guardClientParam } = require("../auth/clientSession");
+const { callerIp, limited } = require("../auth/rateLimit");
 const { SUBSCRIPTIONS_UPLOAD_DIR, ensureDir } = require("../config/storage");
 const {
   COMMITMENT_MONTHS,
@@ -35,6 +37,7 @@ const { sumupConfigured } = require("../services/sumup");
 const { notifyWaitlistForFreedSlot } = require("../services/waitlistNotifier");
 
 const router = express.Router();
+router.param("card", guardClientParam);
 const MAX_PHOTOS = 8;
 const ACCESS_COOKIE = "bbx_abonnement";
 const ACCESS_SECONDS = 30 * 60;
@@ -61,21 +64,6 @@ function handlePhotos(req, res, next) {
     const code = { LIMIT_FILE_SIZE: "image_too_large", LIMIT_FILE_COUNT: "too_many_images" };
     return res.status(400).json({ ok: false, error: code[error.code] || "image_upload_failed" });
   });
-}
-
-const attempts = new Map();
-// Derriere Render, req.ip est celle du proxy : l'adresse reelle est la derniere
-// ajoutee dans x-forwarded-for.
-const callerIp = (req) =>
-  String(req.get("x-forwarded-for") || "").split(",").pop().trim() || req.ip;
-
-function limited(key, max) {
-  const now = Date.now();
-  for (const [stored, value] of attempts) if (value.resetAt <= now) attempts.delete(stored);
-  const entry = attempts.get(key) || { count: 0, resetAt: now + 15 * 60 * 1000 };
-  entry.count += 1;
-  attempts.set(key, entry);
-  return entry.count > max;
 }
 
 const euros = (cents) =>
@@ -264,8 +252,8 @@ router.post("/portal/:card/:id/card", async (req, res) => {
 });
 
 // ── Verification par e-mail ────────────────────────────────────────────────
-// L'espace client s'ouvre avec un simple lien : les actions qui engagent de
-// l'argent exigent en plus un code recu par e-mail.
+// L'espace client reste ouvert des mois sur un appareil : les actions qui
+// engagent de l'argent exigent en plus un code recu a l'instant par e-mail.
 function accessSecret() {
   let secret = getSetting("subscription_access_secret");
   if (!secret) {

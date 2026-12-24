@@ -250,7 +250,8 @@
 .site-dialog.media-dialog { background: rgb(5 4 4 / .86); }
 .site-dialog-panel { width: min(100%, 480px); display: grid; gap: 20px; padding: clamp(22px, 4vw, 34px); border-radius: 22px; background: var(--panel); border: 1px solid var(--line); }
 .site-dialog-panel header { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
-.site .site-dialog-panel h2 { font-size: 1.7rem; }
+.site .site-dialog-panel :is(h1, h2) { font-size: 1.7rem; }
+.portal-login { display: grid; place-items: center; min-height: 78svh; padding-block: 120px 60px; }
 .site-dialog-plan { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; padding: 14px 18px; border-radius: 12px; background: rgb(233 189 108 / .13); color: var(--gold-hi); }
 
 /* Gestion d'un abonnement (page publique et espace client) */

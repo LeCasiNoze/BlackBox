@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom";
 
 import { formatUnixDateTimeFR } from "../lib/portal";
 import { TERMS_ACCEPTANCE_LABEL, TERMS_SECTIONS, TERMS_UPDATED_LABEL } from "../lib/terms";
+import { PortalLogin } from "../portal/PortalLogin";
 import { SiteShell } from "../site/Shell";
 import { postJson, requestJson } from "../site/api";
 
@@ -15,13 +16,17 @@ export function ClientTermsPage() {
   const [accepted, setAccepted] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [needsLogin, setNeedsLogin] = React.useState(false);
   const base = `/api/client/${encodeURIComponent(slug)}`;
 
   React.useEffect(() => {
     document.title = "Conditions générales | Bryan Cars Detailing";
     requestJson<TermsResponse>(base).then(
       (json) => setClient(json.client),
-      () => setError("Votre espace n'a pas été retrouvé. Les conditions restent lisibles ci-dessous."),
+      (failure: Error) => {
+        if (failure.message === "login_required") setNeedsLogin(true);
+        else setError("Votre espace n'a pas été retrouvé. Les conditions restent lisibles ci-dessous.");
+      },
     );
   }, [base]);
 
@@ -37,6 +42,8 @@ export function ClientTermsPage() {
       setBusy(false);
     }
   }
+
+  if (needsLogin) return <PortalLogin />;
 
   return (
     <SiteShell>
