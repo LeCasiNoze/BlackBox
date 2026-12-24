@@ -10,14 +10,14 @@ l'admin → Hall → « Notes de version »).
 
 ## Fait récemment
 
-- 🚧 **Abonnements SumUp et nouveau site (v2.0.0)** : quatre formules de 12 mois,
+- ✅ **Abonnements SumUp et nouveau site (v2.0.0)** : quatre formules de 12 mois,
   débit automatique à chaque échéance, un soin compris par échéance, reporté une
   fois. Crédits et vente du statut Fondateur retirés. Hors abonnement, tout passe
-  par un devis. Site, espace client et admin redessinés. Prêt sur la branche
-  `feat/abonnements-sumup`, pas encore en ligne.
-  Avant la mise en ligne : disque persistant et `ADMIN_PASSWORD` /
-  `ADMIN_SESSION_SECRET` sur Render, suppléments grand gabarit à saisir dans
-  l'admin, un vrai petit paiement SumUp, relecture des conditions par un juriste.
+  par un devis. Site, espace client et admin redessinés. Disque
+  persistant Render de 1 Go ajouté le 24/12/2026. Reste à faire : `ADMIN_PASSWORD` et
+  `ADMIN_SESSION_SECRET` sur Render, suppléments grand gabarit à saisir dans l'admin,
+  un vrai petit paiement SumUp, reprise des anciens clients, relecture des
+  conditions par un juriste.
 - ✅ **Photos obligatoires pour les devis (v1.44.1)** : contrôle client et serveur, au moins une photo exploitable ; inscription seule conservée.
 - ✅ **Finition Atelier (v1.45.0)** : surfaces, navigation, contrôles, tableaux et écrans publics harmonisés ; thèmes BBX/Fondateur/Pro conservés. Retour visuel possible par réversion du commit v1.45.0 ; tag de référence `blackbox-before-visual-rework-2026-10-22` (photos obligatoires conservées).
 
