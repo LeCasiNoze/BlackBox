@@ -3,6 +3,8 @@ const path = require("path");
 
 const SITE_URL = "https://blackboxbc.com";
 
+const { SUBSCRIPTION_PLANS } = require("../config/subscriptionPlans");
+
 const publicPages = {
   "/": {
     title: "Detailing auto à Louhans | Bryan Cars Detailing",
@@ -44,6 +46,29 @@ const publicPages = {
       ],
     },
   },
+  "/abonnements": {
+    title: "Abonnement nettoyage voiture à Louhans | Bryan Cars Detailing",
+    description:
+      "Quatre abonnements pour garder une voiture impeccable toute l'année, à partir de 109 € par mois. Atelier de detailing à Louhans, soin compris à chaque échéance.",
+    structuredData: {
+      "@context": "https://schema.org",
+      "@type": "Service",
+      name: "Abonnement de soin automobile",
+      provider: { "@type": "AutoWash", name: "Bryan Cars Detailing", url: SITE_URL },
+      areaServed: ["Louhans", "Bresse bourguignonne", "Saône-et-Loire"],
+      url: `${SITE_URL}/abonnements`,
+      offers: SUBSCRIPTION_PLANS.map((plan) => ({
+        "@type": "Offer",
+        name: plan.name,
+        priceSpecification: {
+          "@type": "UnitPriceSpecification",
+          price: (plan.priceCents / 100).toFixed(2),
+          priceCurrency: "EUR",
+          billingDuration: `P${plan.intervalMonths}M`,
+        },
+      })),
+    },
+  },
   "/preparation-vente": {
     title: "Préparation esthétique avant vente | Bryan Cars Louhans",
     description:
@@ -64,6 +89,7 @@ const legalPages = {
   "/confidentialite": "Politique de confidentialité | Bryan Cars Detailing",
   "/cookies": "Gestion des cookies | Bryan Cars Detailing",
   "/conditions": "Conditions générales | Bryan Cars Detailing",
+  "/resiliation": "Résilier un abonnement | Bryan Cars Detailing",
 };
 
 function replaceTag(html, pattern, replacement) {

@@ -48,6 +48,10 @@ function listClientsForInactivityCheck(todayKey) {
       WHERE c.client_type = 'bbx'
         AND c.email IS NOT NULL
         AND c.email != ''
+        AND NOT EXISTS (
+          SELECT 1 FROM subscriptions s
+          WHERE s.client_id = c.id AND s.status IN ('active', 'past_due')
+        )
     `,
     )
     .all(todayKey);

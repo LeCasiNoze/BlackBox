@@ -59,7 +59,6 @@ function mapQuoteRow(row) {
     referralId: row.referral_id ?? null,
     referralRewardId: row.referral_reward_id ?? null,
     // Conserve uniquement la valeur historique pour les anciens devis.
-    estimatedCredits: row.estimated_credits ?? null,
     adminComment: row.admin_comment || null,
     serviceItems,
     vehicleId: row.vehicle_id ?? null,
@@ -379,7 +378,7 @@ function unarchiveQuoteRequest(id) {
   const quote = getQuoteRequestById(id);
   const newStatus = quote?.paymentStatus === "paid"
     ? "paid"
-    : quote && (quote.estimatedPriceCents || quote.estimatedCredits)
+    : quote && quote.estimatedPriceCents
       ? "answered"
       : "pending";
   return db
@@ -398,8 +397,7 @@ function listQuoteRequestsForAdmin() {
       `SELECT q.*, c.full_name, c.first_name, c.last_name, c.slug, c.card_code,
               c.client_type, c.is_founder, c.phone, c.email,
               c.vehicle_model AS client_vehicle_model,
-              c.vehicle_plate AS client_vehicle_plate,
-              c.formula_remaining
+              c.vehicle_plate AS client_vehicle_plate
          FROM quote_requests q
          JOIN clients c ON c.id = q.client_id
         ORDER BY (q.status = 'pending') DESC, q.id DESC`,
@@ -420,7 +418,6 @@ function listQuoteRequestsForAdmin() {
       email: row.email || null,
       vehicleModel: row.client_vehicle_model || null,
       vehiclePlate: row.client_vehicle_plate || null,
-      formulaRemaining: row.formula_remaining ?? 0,
     },
   }));
 }

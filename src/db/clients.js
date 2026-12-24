@@ -41,45 +41,6 @@ function toNonNegativeInteger(value, fallback = 0) {
   return Math.floor(numeric);
 }
 
-function toInteger(value, fallback = 0) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) {
-    return fallback;
-  }
-  return Math.floor(numeric);
-}
-
-function clamp(value, min, max) {
-  return Math.min(Math.max(value, min), max);
-}
-
-function parseDateInputToUnix(value) {
-  if (typeof value !== "string" || value.trim() === "") {
-    return null;
-  }
-
-  const normalized = value.trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(normalized)) {
-    return null;
-  }
-
-  const timestamp = Date.parse(`${normalized}T12:00:00Z`);
-  if (Number.isNaN(timestamp)) {
-    return null;
-  }
-
-  return Math.floor(timestamp / 1000);
-}
-
-function formulaNameFromTotal(total) {
-  const count = toNonNegativeInteger(total, 0);
-  if (count <= 0) {
-    return "Formule libre";
-  }
-
-  return `Formule ${count} nettoyage${count > 1 ? "s" : ""}`;
-}
-
 function getClientBySlugOrCardCode(slugOrCode) {
   return (
     db
@@ -281,11 +242,6 @@ function getFounderLeaderboardRank(clientId, bcPoints) {
   return (row?.n ?? 0) + 1;
 }
 
-function countFounders() {
-  const row = db.prepare(`SELECT COUNT(*) AS n FROM clients WHERE is_founder = 1`).get();
-  return row?.n ?? 0;
-}
-
 function listFounderClients() {
   return db
     .prepare(
@@ -373,6 +329,14 @@ function openReviewBox(clientId) {
 function deleteClient(id) {
   const client = getClientById(id);
   if (!client) return false;
+  // Supprimer un abonne effacerait la trace de ses prelevements en cours.
+  const blocked = db
+    .prepare(
+      `SELECT 1 FROM subscriptions
+       WHERE client_id = ? AND (status IN ('active', 'past_due') OR refund_due_cents > 0) LIMIT 1`,
+    )
+    .get(id);
+  if (blocked) throw new Error("client_has_subscription");
 
   const remove = db.transaction(() => {
     db.prepare(
@@ -406,25 +370,41 @@ function deleteClient(id) {
   return true;
 }
 
-// Passe le compte fondateur pour `days` jours (expiration auto ensuite).
+// Fondateur = abonne, ou statut acquis a vie, ou mois offert encore valable.
+const FOUNDER_RULE = `
+  client_type = 'bbx' AND (
+    founder_lifetime = 1
+    OR COALESCE(founder_until, 0) >= @now
+    OR EXISTS (
+      SELECT 1 FROM subscriptions s
+      WHERE s.client_id = clients.id AND s.status IN ('active', 'past_due')
+    )
+  )`;
+
+function refreshFounderStatus(clientId) {
+  db.prepare(
+    `UPDATE clients SET is_founder = (CASE WHEN ${FOUNDER_RULE} THEN 1 ELSE 0 END), updated_at = @now
+     WHERE id = @clientId`,
+  ).run({ clientId, now: nowUnix() });
+}
+
 function grantTemporaryFounder(clientId, days = 30) {
   const until = nowUnix() + days * 24 * 60 * 60;
-  db.prepare(
-    `UPDATE clients SET is_founder = 1, founder_until = ?, updated_at = ? WHERE id = ?`,
-  ).run(until, nowUnix(), clientId);
+  db.prepare(`UPDATE clients SET founder_until = ? WHERE id = ?`).run(until, clientId);
+  refreshFounderStatus(clientId);
   return until;
 }
 
-// Repasse en BBX les comptes dont l'acces fondateur temporaire a expire.
 function expireTemporaryFounders() {
   const now = nowUnix();
-  const info = db
+  return db
     .prepare(
-      `UPDATE clients SET is_founder = 0, founder_until = NULL, updated_at = ?
-       WHERE founder_until IS NOT NULL AND founder_until < ?`,
+      `UPDATE clients
+       SET is_founder = (CASE WHEN ${FOUNDER_RULE} THEN 1 ELSE 0 END),
+           founder_until = NULL, updated_at = @now
+       WHERE founder_until IS NOT NULL AND founder_until < @now`,
     )
-    .run(now, now);
-  return info.changes;
+    .run({ now }).changes;
 }
 
 function renumberCardCodes() {
@@ -502,39 +482,6 @@ function buildClientIdentity(input = {}, existing = null) {
   };
 }
 
-function buildFormulaState(input = {}, existing = null) {
-  const total =
-    input.formulaTotal !== undefined
-      ? toNonNegativeInteger(input.formulaTotal, 0)
-      : toNonNegativeInteger(existing?.formula_total, 0);
-  const remainingRaw =
-    input.formulaRemaining !== undefined
-      ? toInteger(input.formulaRemaining, total)
-      : toInteger(existing?.formula_remaining, total);
-  const remaining = remainingRaw;
-  const explicitFormulaName =
-    input.formulaName !== undefined
-      ? sanitizeString(input.formulaName)
-      : sanitizeString(existing?.formula_name);
-  const formulaName = explicitFormulaName || formulaNameFromTotal(total);
-  const purchasedAt =
-    input.formulaPurchasedAt !== undefined
-      ? parseDateInputToUnix(input.formulaPurchasedAt)
-      : existing?.formula_purchased_at ?? null;
-  const expiresAt =
-    input.formulaExpiresAt !== undefined
-      ? parseDateInputToUnix(input.formulaExpiresAt)
-      : existing?.formula_expires_at ?? null;
-
-  return {
-    formulaName,
-    formulaTotal: total,
-    formulaRemaining: remaining,
-    formulaPurchasedAt: purchasedAt,
-    formulaExpiresAt: expiresAt,
-  };
-}
-
 function insertVehiclesForClient(clientId, input = {}) {
   const queue = [];
 
@@ -574,7 +521,6 @@ function createClient(input = {}) {
     : "bbx";
   const isFounder = clientType === "bbx" && input.isFounder === true ? 1 : 0;
   const identity = buildClientIdentity(input);
-  const formula = buildFormulaState(input);
 
   const cardCode =
     clientType === "bbx"
@@ -599,16 +545,12 @@ function createClient(input = {}) {
         company,
         client_type,
         is_founder,
+        founder_lifetime,
         founder_media_url,
         address_line1,
         address_line2,
         postal_code,
         city,
-        formula_name,
-        formula_total,
-        formula_remaining,
-        formula_purchased_at,
-        formula_expires_at,
         bc_points,
         notes,
         created_at,
@@ -624,16 +566,12 @@ function createClient(input = {}) {
         @company,
         @clientType,
         @isFounder,
+        @isFounder,
         @founderMediaUrl,
         @addressLine1,
         @addressLine2,
         @postalCode,
         @city,
-        @formulaName,
-        @formulaTotal,
-        @formulaRemaining,
-        @formulaPurchasedAt,
-        @formulaExpiresAt,
         @bcPoints,
         @notes,
         @createdAt,
@@ -657,11 +595,6 @@ function createClient(input = {}) {
       addressLine2: sanitizeString(input.addressLine2),
       postalCode: sanitizeString(input.postalCode),
       city: sanitizeString(input.city),
-      formulaName: formula.formulaName,
-      formulaTotal: formula.formulaTotal,
-      formulaRemaining: formula.formulaRemaining,
-      formulaPurchasedAt: formula.formulaPurchasedAt,
-      formulaExpiresAt: formula.formulaExpiresAt,
       bcPoints: toNonNegativeInteger(input.bcPoints, 0),
       notes: sanitizeString(input.notes),
       createdAt: now,
@@ -680,19 +613,18 @@ function updateClientProfile(clientId, input = {}) {
 
   const now = nowUnix();
   const identity = buildClientIdentity(input, existing);
-  const formula = buildFormulaState(input, existing);
   const requestedType =
     input.clientType !== undefined && ["bbx", "data", "pro"].includes(input.clientType)
       ? input.clientType
       : existing.client_type;
-  const shouldBeFounder =
-    requestedType === "bbx" && input.isFounder !== undefined
-      ? input.isFounder
-        ? 1
-        : 0
-      : requestedType === "bbx"
-        ? existing.is_founder
-        : 0;
+  // Seul l'admin envoie isFounder : c'est un statut offert a vie, distinct de
+  // celui qui accompagne un abonnement.
+  const founderLifetime =
+    requestedType !== "bbx"
+      ? 0
+      : input.isFounder !== undefined
+        ? Number(!!input.isFounder)
+        : existing.founder_lifetime;
 
   let nextCardCode = existing.card_code;
   if (requestedType !== "bbx") {
@@ -719,17 +651,12 @@ function updateClientProfile(clientId, input = {}) {
       phone = ?,
       company = ?,
       client_type = ?,
-      is_founder = ?,
+      founder_lifetime = ?,
       founder_media_url = ?,
       address_line1 = ?,
       address_line2 = ?,
       postal_code = ?,
       city = ?,
-      formula_name = ?,
-      formula_total = ?,
-      formula_remaining = ?,
-      formula_purchased_at = ?,
-      formula_expires_at = ?,
       notes = ?,
       updated_at = ?
     WHERE id = ?
@@ -744,7 +671,7 @@ function updateClientProfile(clientId, input = {}) {
     input.phone !== undefined ? sanitizeString(input.phone) : existing.phone,
     input.company !== undefined ? sanitizeString(input.company) : existing.company,
     requestedType,
-    shouldBeFounder,
+    founderLifetime,
     input.clearFounderMedia === true
       ? null
       : input.founderMediaUrl !== undefined
@@ -760,15 +687,11 @@ function updateClientProfile(clientId, input = {}) {
       ? sanitizeString(input.postalCode)
       : existing.postal_code,
     input.city !== undefined ? sanitizeString(input.city) : existing.city,
-    formula.formulaName,
-    formula.formulaTotal,
-    formula.formulaRemaining,
-    formula.formulaPurchasedAt,
-    formula.formulaExpiresAt,
     input.notes !== undefined ? sanitizeString(input.notes) : existing.notes,
     now,
     clientId,
   );
+  refreshFounderStatus(clientId);
 
   if (Array.isArray(input.vehicles)) {
     const existingVehicles = listVehiclesByClient(clientId);
@@ -779,66 +702,6 @@ function updateClientProfile(clientId, input = {}) {
   } else {
     syncClientPrimaryVehicleSnapshot(clientId);
   }
-
-  return getClientById(clientId);
-}
-
-function decrementFormulaRemaining(clientId) {
-  return db
-    .prepare(
-      `
-      UPDATE clients
-      SET formula_remaining = CASE
-            WHEN formula_remaining > 0 THEN formula_remaining - 1
-            ELSE formula_remaining
-          END,
-          updated_at = ?
-      WHERE id = ?
-    `,
-    )
-    .run(nowUnix(), clientId).changes;
-}
-
-function incrementFormulaRemaining(clientId) {
-  return db
-    .prepare(
-      `
-      UPDATE clients
-      SET formula_remaining = CASE
-            WHEN formula_remaining < formula_total THEN formula_remaining + 1
-            ELSE formula_remaining
-          END,
-          updated_at = ?
-      WHERE id = ?
-    `,
-    )
-    .run(nowUnix(), clientId).changes;
-}
-
-function updateClientFormulaBalance(clientId, { total, remaining }) {
-  const client = getClientById(clientId);
-  if (!client) {
-    return null;
-  }
-
-  const nextTotal = toNonNegativeInteger(total, client.formula_total);
-  const nextRemaining = clamp(
-    toInteger(remaining, client.formula_remaining),
-    -9999,
-    99999,
-  );
-  const formulaName = sanitizeString(client.formula_name) || formulaNameFromTotal(nextTotal);
-
-  db.prepare(
-    `
-    UPDATE clients
-    SET formula_name = ?,
-        formula_total = ?,
-        formula_remaining = ?,
-        updated_at = ?
-    WHERE id = ?
-  `,
-  ).run(formulaName, nextTotal, nextRemaining, nowUnix(), clientId);
 
   return getClientById(clientId);
 }
@@ -854,19 +717,6 @@ function updateClientTermsAcceptance(clientId, acceptedAt = nowUnix()) {
     `,
     )
     .run(acceptedAt, nowUnix(), clientId).changes;
-}
-
-function markFormulaRecapSent(clientId, sentAt = nowUnix()) {
-  return db
-    .prepare(
-      `
-      UPDATE clients
-      SET formula_recap_sent_at = ?,
-          updated_at = ?
-      WHERE id = ?
-    `,
-    )
-    .run(sentAt, nowUnix(), clientId).changes;
 }
 
 function markWelcomeEmailSent(clientId, sentAt = nowUnix()) {
@@ -908,6 +758,16 @@ function resetAllClientsAndRelatedData() {
     db.exec(`DELETE FROM reward_redemptions;`);
     db.exec(`DELETE FROM vehicles;`);
     db.exec(`DELETE FROM export_jobs;`);
+    for (const table of [
+      "subscription_washes",
+      "subscription_payments",
+      "subscription_benefit_uses",
+      "subscription_photos",
+      "subscription_events",
+      "subscriptions",
+    ]) {
+      db.exec(`DELETE FROM ${table};`);
+    }
     db.exec(`DELETE FROM clients;`);
     db.exec(
       `DELETE FROM sqlite_sequence WHERE name IN ('clients','vehicles','appointments','appointment_photos','quote_requests','quote_request_photos','referrals','referral_rewards','reward_redemptions','export_jobs');`,
@@ -937,17 +797,12 @@ function ensureDemoClient() {
     city: "Paris",
     vehicleModel: "BMW M3",
     vehiclePlate: "AB-123-CD",
-    formulaName: "Formule 10 nettoyages",
-    formulaTotal: 10,
-    formulaRemaining: 7,
     notes: "Client de demonstration Bryan Cars.",
   });
 }
 
 module.exports = {
-  countFounders,
   createClient,
-  decrementFormulaRemaining,
   deleteClient,
   getFounderLeaderboardRank,
   getFoundersLeaderboard,
@@ -955,10 +810,10 @@ module.exports = {
   setLeaderboardOptIn,
   expireTemporaryFounders,
   grantTemporaryFounder,
+  refreshFounderStatus,
   openReviewBox,
   renumberCardCodes,
   ensureDemoClient,
-  formulaNameFromTotal,
   generateNextCardCode,
   generateNextDataSlug,
   getClientByEmail,
@@ -966,15 +821,11 @@ module.exports = {
   getClientByPartnerPublicToken,
   getOrCreatePartnerPublicToken,
   getClientBySlugOrCardCode,
-  incrementFormulaRemaining,
   listClients,
   listFounderClients,
-  markFormulaRecapSent,
   markWelcomeEmailSent,
-  parseDateInputToUnix,
   resetAllClientsAndRelatedData,
   sanitizeString,
-  updateClientFormulaBalance,
   updateClientProfile,
   updateClientTermsAcceptance,
   updateFounderMediaUrl,

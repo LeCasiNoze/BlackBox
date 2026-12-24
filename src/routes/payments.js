@@ -30,6 +30,7 @@ const {
 } = require("../email");
 const { getClientById } = require("../db/clients");
 const { createHostedCheckout, retrieveCheckout, sumupConfigured } = require("../services/sumup");
+const { handleSubscriptionCheckout } = require("../services/subscriptionBilling");
 
 const router = express.Router();
 
@@ -74,6 +75,10 @@ router.post("/sumup/webhook", async (req, res) => {
 
   try {
     const checkout = await retrieveCheckout(checkoutId);
+
+    if (await handleSubscriptionCheckout(checkout)) {
+      return res.status(204).end();
+    }
 
     // 1) Paiement d'un devis BBX/Fondateur. La planification vient ensuite.
     const quote = getQuoteRequestByCheckoutId(checkout.id);
@@ -128,8 +133,7 @@ router.post("/sumup/webhook", async (req, res) => {
       return res.status(204).end();
     }
 
-    // 3) Anciennes recharges : on conserve uniquement le suivi du paiement.
-    // Les crédits ont été retirés du produit et ne sont plus attribués.
+    // 3) Anciennes commandes : on conserve uniquement le suivi du paiement.
     const topupOrder = getTopupOrderByCheckoutId(checkout.id);
     if (topupOrder) {
       syncTopupOrderFromCheckout(topupOrder.id, checkout);

@@ -5,25 +5,13 @@ function mapCaseOpeningRow(row) {
   if (!row) return null;
   return {
     id: row.id,
-    credits: row.credits,
+    multiplier: row.credits,
     status: row.status,
     rewardTier: row.reward_tier || null,
     rewardBc: row.reward_bc ?? null,
     createdAt: row.created_at,
     openedAt: row.opened_at ?? null,
   };
-}
-
-function createCaseOpening({ clientId, credits, source = "credit_purchase", orderId = null }) {
-  const info = db
-    .prepare(
-      `
-      INSERT INTO case_openings (client_id, credits, source, order_id, status, created_at)
-      VALUES (?, ?, ?, ?, 'pending', ?)
-    `,
-    )
-    .run(clientId, Math.max(1, Math.floor(Number(credits) || 1)), source, orderId, nowUnix());
-  return info.lastInsertRowid;
 }
 
 function listPendingCaseOpenings(clientId) {
@@ -72,7 +60,6 @@ function openCaseOpening(caseId, clientId) {
 }
 
 module.exports = {
-  createCaseOpening,
   listPendingCaseOpenings,
   listRecentCaseOpenings,
   openCaseOpening,

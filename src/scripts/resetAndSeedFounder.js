@@ -13,14 +13,6 @@ const CANDIDATE_SOURCE_IMAGES = [
   path.join(__dirname, "..", "..", "web", "public", "founder-seed.png"),
 ];
 
-function toDateInput(timestamp) {
-  const date = new Date(timestamp);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
 function maybeCopyFounderImage() {
   const source =
     process.env.FOUNDER_IMAGE_SOURCE ||
@@ -42,10 +34,6 @@ function main() {
   const founderMediaUrl = maybeCopyFounderImage();
   resetAllClientsAndRelatedData();
 
-  const now = Date.now();
-  const inOneYear = new Date(now);
-  inOneYear.setFullYear(inOneYear.getFullYear() + 1);
-
   const founder = createClient({
     firstName: "Client",
     lastName: "Fondateur",
@@ -57,11 +45,6 @@ function main() {
     vehicleLabel: "Vehicule",
     vehicleModel: "BMW M3",
     vehiclePlate: "FO-001-BC",
-    formulaName: "Formule 10 nettoyages",
-    formulaTotal: 10,
-    formulaRemaining: 10,
-    formulaPurchasedAt: toDateInput(now),
-    formulaExpiresAt: toDateInput(inOneYear.getTime()),
     notes: "Compte fondateur seed sans envoi de mail.",
   });
 

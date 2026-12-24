@@ -23,9 +23,7 @@ const {
   refuseQuoteRequest,
   deleteQuoteRequest,
 } = require("../db/quoteRequests");
-const { isSumupTopupReady } = require("../config/topupOffers");
 const {
-  countFounders,
   createClient,
   expireTemporaryFounders,
   getClientByEmail,
@@ -76,8 +74,6 @@ router.get("/referral/:code", (req, res) => {
   return res.json({ ok: true, referral });
 });
 
-// Nombre maximum de fondateurs (places limitees).
-const FOUNDER_CAP = 50;
 const { REVIEW_BOX_GOODIES } = require("../config/reviewBox");
 const {
   attachPendingGoodieWinsToNextAppointment,
@@ -100,6 +96,7 @@ const {
   defaultTimeForSlot,
   expireUnpaidAppointmentQuotes,
   finalizeAppointmentFromPaidQuote,
+  finalizeIncludedAppointment,
   getAppointmentByDateAndSlot,
   getAppointmentById,
   getAppointmentPhotos,
@@ -134,16 +131,21 @@ const {
   updateVehicleForClient,
 } = require("../db/vehicles");
 const {
-  createTopupOrder,
-  attachTopupCheckoutSession,
   getPaidTopupOrderForClient,
-  getTopupOrderByCheckoutReference,
   listPaidTopupOrdersByClient,
-  mapTopupOrderRow,
-  processPaidTopupOrder,
-  syncTopupOrderFromCheckout,
 } = require("../db/topup_orders");
-const { getCompanyInfo } = require("../db/settings");
+const {
+  bookWash,
+  clientHasPriorityBooking,
+  findLiveSubscriptionForVehicle,
+  listPaidSubscriptionPaymentsByClient,
+  listSubscriptionsByClient: listClientSubscriptions,
+  listUsableWashes,
+  mapSubscription,
+} = require("../db/subscriptions");
+const { getSubscriptionPlan } = require("../config/subscriptionPlans");
+const { addDays, parisToday, weekday } = require("../services/parisDate");
+const { getCompanyInfo, getStudioSettings } = require("../db/settings");
 const { getClientYearRecap } = require("../db/recap");
 const { getPartnerForfait, listPartnerForfaits } = require("../config/partnerForfaits");
 const {
@@ -176,7 +178,7 @@ const {
   listSubscriptionsByClient,
 } = require("../db/pushSubscriptions");
 const { listPendingCaseOpenings, openCaseOpening } = require("../db/caseOpenings");
-const { caseTiersForCredits } = require("../config/bcoins");
+const { caseTiers } = require("../config/bcoins");
 const { SERVICE_CATALOG, SERVICE_CATEGORIES, getServicesByKeys } = require("../config/services");
 const {
   attachAppointmentCheckout,
@@ -562,13 +564,6 @@ function isTimeAllowedForSlot(time, slot) {
   return hour >= 14 && hour <= 18 && !(hour === 18 && minute > 0);
 }
 
-function formulaNameFromClient(client) {
-  if (client.formula_name) return client.formula_name;
-  const total = Number(client.formula_total || 0);
-  if (total <= 0) return "Formule libre";
-  return `Formule ${total} nettoyage${total > 1 ? "s" : ""}`;
-}
-
 function mapVehicleRow(row) {
   if (!row) return null;
   return {
@@ -601,9 +596,6 @@ function mapClientAppointment(appointment) {
     cleanlinessRating: null,
     clientCleanlinessEstimate: appointment.client_cleanliness_estimate || null,
     adminCleanlinessEstimate: appointment.admin_cleanliness_estimate || null,
-    requestedCredits: appointment.requested_credits ?? 1,
-    approvedCredits: appointment.approved_credits ?? null,
-    creditsCharged: appointment.credits_charged ?? 0,
     priceStatus: appointment.price_status || "pending_admin",
     photosRequestedAt: appointment.photos_requested_at ?? null,
     photosRequestMessage: appointment.photos_request_message || null,
@@ -624,6 +616,8 @@ function mapClientAppointment(appointment) {
     quoteExpiresAt: appointment.quote_expires_at ?? null,
     hasPhotos: hasAppointmentPhotos(appointment.id),
     location: appointment.location || null,
+    includedPlanName: getSubscriptionPlan(appointment.included_plan_key)?.name || null,
+    eveDropOff: !!appointment.eve_drop_off,
     goodies: listPendingGoodieWinsForAppointment(appointment.id).map((win) => win.rewardLabel),
   };
 }
@@ -646,13 +640,7 @@ function mapClientPayload(client) {
     city: client.city,
     vehicleModel: client.vehicle_model,
     vehiclePlate: client.vehicle_plate,
-    formulaName: formulaNameFromClient(client),
-    formulaTotal: client.formula_total,
-    formulaRemaining: client.formula_remaining,
-    formulaPurchasedAt: client.formula_purchased_at ?? null,
-    formulaExpiresAt: client.formula_expires_at ?? null,
     termsAcceptedAt: client.terms_accepted_at ?? null,
-    formulaRecapSentAt: client.formula_recap_sent_at ?? null,
     welcomeEmailSentAt: client.welcome_email_sent_at ?? null,
     bcPoints: client.bc_points ?? 0,
     bcPending: client.bc_pending ?? 0,
@@ -675,22 +663,9 @@ function mapRewardRow(row) {
   };
 }
 
-function clientFormulaHasExpired(client) {
-  const expiresAt = Number(client?.formula_expires_at || 0);
-  if (!expiresAt) return false;
-
-  const expiryDate = new Date(expiresAt * 1000);
-  const endOfDay = new Date(
-    expiryDate.getFullYear(),
-    expiryDate.getMonth(),
-    expiryDate.getDate(),
-    23,
-    59,
-    59,
-    999,
-  );
-
-  return Date.now() > endOfDay.getTime();
+function lastBookableDate(client, studio) {
+  const priority = client.client_type === "pro" || clientHasPriorityBooking(client.id);
+  return addDays(parisToday(), priority ? studio.priorityBookingDays : studio.bookingDays);
 }
 
 function buildMonthPayload(client, monthParam) {
@@ -720,6 +695,8 @@ function buildMonthPayload(client, monthParam) {
     byDate.get(appointment.date)[slot] = appointment;
   });
 
+  const studio = getStudioSettings();
+  const lastBookable = lastBookableDate(client, studio);
   const days = [];
 
   for (let date = new Date(firstDay); date < nextMonth; date.setDate(date.getDate() + 1)) {
@@ -735,9 +712,12 @@ function buildMonthPayload(client, monthParam) {
         appointment &&
         (appointment.status === "requested" || appointment.status === "confirmed");
 
-      let status = isPast ? "done" : "free";
+      let status = "free";
+      if (isPast) status = "done";
+      else if (!studio.openingDays.includes(weekday(dateStr))) status = "closed";
+      else if (dateStr > lastBookable) status = "later";
 
-      if (appointment) {
+      if (appointment && appointment.status !== "cancelled") {
         if (appointment.status === "done" || isPast) {
           status = "done";
         } else if (isMine && isActive) {
@@ -974,8 +954,6 @@ router.post("/signup/request-code", handleQuoteUpload, async (req, res) => {
     quoteServiceItems: serviceSnapshot(quoteServices),
     referralCode,
     clientType: "bbx",
-    formulaTotal: 0,
-    formulaRemaining: 0,
   };
 
   const signup = createSignupCode({ email, payload });
@@ -991,7 +969,8 @@ router.post("/signup/request-code", handleQuoteUpload, async (req, res) => {
 router.post("/signup/verify", async (req, res) => {
   const { email, code } = req.body || {};
   const payload = consumeSignupCode(email, code);
-  if (!payload) {
+  // Un code de gestion d'abonnement ne doit pas pouvoir creer un compte.
+  if (!payload || payload.purpose) {
     return res.status(400).json({ ok: false, error: "invalid_or_expired_code" });
   }
   const needsQuote = Boolean(payload.quoteDescription || payload.quoteServiceItems?.length || payload.quoteImageFilenames?.length);
@@ -1126,7 +1105,7 @@ router.get("/:idOrSlug", (req, res) => {
     };
   }
 
-  const foundersCount = countFounders();
+  const studio = getStudioSettings();
 
   return res.json({
     ok: true,
@@ -1134,16 +1113,15 @@ router.get("/:idOrSlug", (req, res) => {
     vehicles,
     rewardCatalog: isBbxClient(client) ? BC_REWARDS : [],
     rewardRedemptions: isBbxClient(client) ? rewardRedemptions : [],
-    // Les achats de credits sont desactives. Le paiement d'un rendez-vous et
-    // l'acces Fondateur continuent d'utiliser SumUp independamment.
-    topupOffers: [],
-    paymentsReady: isSumupTopupReady(),
+    paymentsReady: sumupConfigured(),
+    subscriptions: listClientSubscriptions(client.id).map(mapSubscription),
+    carePrices: studio.carePrices,
+    openingDays: studio.openingDays,
+    lastBookableDate: lastBookableDate(client, studio),
     serviceCatalog: SERVICE_CATALOG,
     serviceCategories: SERVICE_CATEGORIES,
     pendingCases: client.is_founder ? listPendingCaseOpenings(client.id) : [],
     event: eventPayload,
-    founderCap: FOUNDER_CAP,
-    foundersRemaining: Math.max(0, FOUNDER_CAP - foundersCount),
     waitlist: getClientWaitlist(client.id),
     referral:
       (client.client_type || "bbx") === "pro"
@@ -1563,93 +1541,6 @@ router.delete("/:idOrSlug/forfaits/orders/:orderId", (req, res) => {
   return res.json({ ok: true, deleted: Boolean(deleted) });
 });
 
-router.post("/:idOrSlug/topup/checkout", async (req, res) => {
-  const client = getClientBySlugOrCardCode(req.params.idOrSlug);
-  if (!ensurePortalEligible(client, res)) {
-    return;
-  }
-  return res.status(410).json({ ok: false, error: "credits_disabled" });
-});
-
-// Acces fondateur: paiement SumUp unique (49,90 EUR, places limitees a 50).
-// A la confirmation (webhook ou /topup/sync au retour), le compte bbx passe fondateur.
-router.post("/:idOrSlug/founder/checkout", async (req, res) => {
-  const client = getClientBySlugOrCardCode(req.params.idOrSlug);
-  if (!ensurePortalEligible(client, res)) {
-    return;
-  }
-
-  if (client.client_type !== "bbx" || client.is_founder) {
-    return res.status(400).json({ ok: false, error: "not_eligible_for_founder" });
-  }
-
-  // Places limitees: pas de nouveau fondateur au-dela du plafond.
-  if (countFounders() >= FOUNDER_CAP) {
-    return res.status(409).json({ ok: false, error: "founder_cap_reached" });
-  }
-
-  if (!isSumupTopupReady()) {
-    return res.status(503).json({ ok: false, error: "sumup_not_ready" });
-  }
-
-  const offer = {
-    key: "founder-access",
-    label: "Acces fondateur Bryan Cars",
-    formulaName: null,
-    applyMode: "add",
-    credits: 0,
-    durationDays: null,
-    priceCents: 4990,
-    currency: "EUR",
-  };
-
-  const baseUrl = publicBaseUrl(req);
-  const slugOrCode = client.slug || client.card_code || req.params.idOrSlug;
-  const checkoutReference = `bbx-founder-${client.id}-${Date.now()}-${Math.floor(
-    Math.random() * 1e6,
-  )}`.slice(0, 90);
-  const redirectUrl = `${baseUrl}/card/${encodeURIComponent(
-    slugOrCode,
-  )}?view=home&founderRef=${encodeURIComponent(checkoutReference)}`;
-  const returnUrl = `${baseUrl}/api/payments/sumup/webhook`;
-
-  const order = createTopupOrder({
-    clientId: client.id,
-    offer,
-    checkoutReference,
-    redirectUrl,
-    returnUrl,
-  });
-
-  try {
-    const checkout = await createHostedCheckout({
-      checkoutReference,
-      amountCents: offer.priceCents,
-      currency: offer.currency,
-      description: `Acces fondateur - ${client.full_name || client.card_code || client.slug}`,
-      redirectUrl,
-      returnUrl,
-    });
-
-    const updatedOrder = attachTopupCheckoutSession(order.id, {
-      checkoutId: checkout.id,
-      hostedCheckoutUrl: checkout.hosted_checkout_url,
-      sumupStatus: checkout.status || "PENDING",
-      payload: checkout,
-    });
-
-    return res.json({
-      ok: true,
-      hostedCheckoutUrl: checkout.hosted_checkout_url,
-      checkoutReference,
-      topupOrder: mapTopupOrderRow(updatedOrder),
-    });
-  } catch (error) {
-    console.error("[SUMUP] create founder checkout:", error);
-    return res.status(502).json({ ok: false, error: "sumup_checkout_failed" });
-  }
-});
-
 // Box "avis Google": 1 ouverture par compte. Le clic se fait apres avoir
 // envoye le client vers l'avis (confiance). Tire un lot et l'enregistre.
 router.post("/:idOrSlug/review-box/open", (req, res) => {
@@ -1744,6 +1635,12 @@ function invoiceNumberFor(order) {
   return `BC-${year}-${String(order.id).padStart(5, "0")}`;
 }
 
+function subscriptionInvoiceNumber(payment) {
+  return `ABO-${String(payment.id).padStart(6, "0")}`;
+}
+
+const invoiceDate = (day) => day.split("-").reverse().join("/");
+
 function leaderboardName(c) {
   const first = (c.first_name || (c.full_name || "").split(" ")[0] || "Fondateur").trim();
   const lastInitial = (c.last_name || (c.full_name || "").split(" ")[1] || "").trim().charAt(0);
@@ -1810,7 +1707,6 @@ router.get("/:idOrSlug/invoices", (req, res) => {
       id: order.id,
       number: invoiceNumberFor(order),
       label: order.offer_label || "Paiement",
-      credits: order.credits ?? 0,
       amountCents: order.amount_cents ?? 0,
       currency: order.currency || "EUR",
       paidAt: order.paid_at ?? order.created_at ?? null,
@@ -1819,12 +1715,19 @@ router.get("/:idOrSlug/invoices", (req, res) => {
       id: `appointment-${order.id}`,
       number: `RDV-${String(order.id).padStart(6, "0")}`,
       label: order.service_label || "Prestation detailing",
-      credits: 0,
       amountCents: order.amount_cents ?? 0,
       currency: order.currency || "EUR",
       paidAt: order.paid_at ?? order.created_at ?? null,
     }));
-    const invoices = [...appointmentInvoices, ...legacyInvoices].sort(
+    const subscriptionInvoices = listPaidSubscriptionPaymentsByClient(client.id).map((payment) => ({
+      id: `subscription-${payment.id}`,
+      number: subscriptionInvoiceNumber(payment),
+      label: getSubscriptionPlan(payment.plan_key)?.name || "Abonnement",
+      amountCents: payment.amount_cents,
+      currency: "EUR",
+      paidAt: payment.paid_at,
+    }));
+    const invoices = [...subscriptionInvoices, ...appointmentInvoices, ...legacyInvoices].sort(
       (left, right) => Number(right.paidAt || 0) - Number(left.paidAt || 0),
     );
     return res.json({ ok: true, invoices });
@@ -1841,7 +1744,15 @@ router.get("/:idOrSlug/invoices/:orderId", (req, res) => {
     return;
   }
   const appointmentInvoiceMatch = /^appointment-(\d+)$/.exec(req.params.orderId || "");
-  const order = appointmentInvoiceMatch
+  const subscriptionInvoiceMatch = /^subscription-(\d+)$/.exec(req.params.orderId || "");
+  const subscriptionPayment = subscriptionInvoiceMatch
+    ? listPaidSubscriptionPaymentsByClient(client.id).find(
+        (payment) => payment.id === Number(subscriptionInvoiceMatch[1]),
+      )
+    : null;
+  const order = subscriptionInvoiceMatch
+    ? subscriptionPayment
+    : appointmentInvoiceMatch
     ? getPaidAppointmentOrderForClient(client.id, Number(appointmentInvoiceMatch[1]))
     : getPaidTopupOrderForClient(client.id, Number(req.params.orderId || 0));
   if (!order) {
@@ -1851,15 +1762,20 @@ router.get("/:idOrSlug/invoices/:orderId", (req, res) => {
   return res.json({
     ok: true,
     invoice: {
-      number: appointmentInvoiceMatch
+      number: subscriptionPayment
+        ? subscriptionInvoiceNumber(subscriptionPayment)
+        : appointmentInvoiceMatch
         ? `RDV-${String(order.id).padStart(6, "0")}`
         : invoiceNumberFor(order),
       issuedAt: order.paid_at ?? order.created_at ?? null,
-      // Designation generique "service" pour toutes les factures (au lieu de
-      // l'intitule de l'offre de credits) : s'applique aussi aux factures deja
-      // passees (la facture est generee a la demande, rien n'est fige).
-      label: appointmentInvoiceMatch ? order.service_label || "Prestation detailing" : "Nettoyage véhicule",
-      credits: order.credits ?? 0,
+      refunded: subscriptionPayment?.status === "refunded",
+      label: subscriptionPayment
+        ? `Abonnement ${getSubscriptionPlan(subscriptionPayment.plan_key)?.name || ""} - ${
+            subscriptionPayment.vehicle_label || "véhicule"
+          } - du ${invoiceDate(subscriptionPayment.period_start)} au ${invoiceDate(
+            subscriptionPayment.period_end,
+          )}`
+        : appointmentInvoiceMatch ? order.service_label || "Prestation detailing" : "Nettoyage véhicule",
       amountCents: order.amount_cents ?? 0,
       currency: order.currency || "EUR",
       paymentMethod: "Carte (SumUp)",
@@ -1876,58 +1792,6 @@ router.get("/:idOrSlug/invoices/:orderId", (req, res) => {
         cardCode: client.card_code || client.slug || "",
       },
     },
-  });
-});
-
-router.post("/:idOrSlug/topup/sync", async (req, res) => {
-  const client = getClientBySlugOrCardCode(req.params.idOrSlug);
-  if (!ensurePortalEligible(client, res)) {
-    return;
-  }
-
-  const reference =
-    typeof req.body?.reference === "string" && req.body.reference.trim() !== ""
-      ? req.body.reference.trim()
-      : null;
-
-  if (!reference) {
-    return res.status(400).json({ ok: false, error: "missing_reference" });
-  }
-
-  const order = getTopupOrderByCheckoutReference(reference);
-  if (!order || order.client_id !== client.id) {
-    return res.status(404).json({ ok: false, error: "topup_order_not_found" });
-  }
-  if (order.offer_key !== "founder-access") {
-    return res.status(410).json({ ok: false, error: "credits_disabled" });
-  }
-
-  let nextOrder = order;
-  let nextClient = getClientById(client.id);
-
-  if (order.checkout_id) {
-    try {
-      const checkout = await retrieveCheckout(order.checkout_id);
-      nextOrder = syncTopupOrderFromCheckout(order.id, checkout) || nextOrder;
-
-      if (checkout.status === "PAID") {
-        const result = processPaidTopupOrder(order.id, checkout);
-        if (result?.client) {
-          nextClient = result.client;
-        }
-        if (result?.order) {
-          nextOrder = result.order;
-        }
-      }
-    } catch (error) {
-      console.error("[SUMUP] sync checkout:", error);
-    }
-  }
-
-  return res.json({
-    ok: true,
-    client: mapClientPayload(nextClient),
-    topupOrder: mapTopupOrderRow(nextOrder),
   });
 });
 
@@ -2055,6 +1919,9 @@ router.delete("/:idOrSlug/vehicles/:vehicleId", (req, res) => {
   }
 
   try {
+    if (findLiveSubscriptionForVehicle(vehicleId)) {
+      return res.status(409).json({ ok: false, error: "vehicle_has_subscription" });
+    }
     const deleted = deleteVehicleForClient(client.id, vehicleId);
     if (!deleted) {
       return res.status(400).json({ ok: false, error: "cannot_delete_vehicle" });
@@ -2437,7 +2304,7 @@ router.post(
     }
 
     const files = Array.isArray(req.files) ? req.files : [];
-    const count = attachClientBookingImages(appointmentId, files);
+    const count = await attachClientBookingImages(appointmentId, files);
     if (count > 0) {
       markAppointmentClientPhotosAdded(appointmentId);
     }
@@ -2519,7 +2386,7 @@ router.post("/:idOrSlug/book", handleBookingUpload, async (req, res) => {
     return;
   }
 
-  const { date, time, location, slot: rawSlot, clientNote } = req.body || {};
+  const { date, time, slot: rawSlot, clientNote } = req.body || {};
   const serviceLevel = req.body?.serviceLevel || req.body?.cleanlinessEstimate || "clean";
   let requestedServiceKeys = parseServiceKeys(req.body?.serviceKeys);
   const quoteId = Number(req.body?.quoteId || 0) || null;
@@ -2539,12 +2406,29 @@ router.post("/:idOrSlug/book", handleBookingUpload, async (req, res) => {
     acceptedQuote = candidate;
     requestedServiceKeys = candidate.serviceItems.map((service) => service.key);
   }
-  const services = getServicesByKeys(requestedServiceKeys);
   const vehicleId = Number(req.body?.vehicleId || 0) || null;
   const isPro = (client.client_type || "bbx") === "pro";
-  if (!isPro && !acceptedQuote) {
+  const studio = getStudioSettings();
+  let includedWash = null;
+  if (!isPro && !acceptedQuote && req.body?.included === "true") {
+    includedWash =
+      listUsableWashes(client.id, String(date || "")).find(
+        (wash) => !vehicleId || wash.vehicle_id === vehicleId,
+      ) || null;
+    if (!includedWash) {
+      return res.status(409).json({ ok: false, error: "no_included_care" });
+    }
+  }
+  if (!isPro && !acceptedQuote && !includedWash) {
     return res.status(403).json({ ok: false, error: "paid_quote_required" });
   }
+  const includedPlan = includedWash ? getSubscriptionPlan(includedWash.plan_key) : null;
+  // Un devis paye porte ses propres prestations, meme si le catalogue a change.
+  const services = includedPlan
+    ? [{ key: `care-${includedPlan.key}`, category: "subscription", label: includedPlan.careLabel, founderOnly: false }]
+    : acceptedQuote
+      ? acceptedQuote.serviceItems
+      : getServicesByKeys(requestedServiceKeys);
   const vehicleText =
     typeof req.body?.vehicleText === "string" ? req.body.vehicleText.trim().slice(0, 120) : "";
   const normalizedClientNote =
@@ -2561,11 +2445,8 @@ router.post("/:idOrSlug/book", handleBookingUpload, async (req, res) => {
   if (isPro && !vehicleText) {
     return res.status(400).json({ ok: false, error: "vehicle_text_required" });
   }
-  if (!isPro && (services.length === 0 || services.length !== new Set(requestedServiceKeys).size)) {
+  if (!isPro && services.length === 0) {
     return res.status(400).json({ ok: false, error: "invalid_services" });
-  }
-  if (!isPro && !client.is_founder && services.some((service) => service.founderOnly)) {
-    return res.status(403).json({ ok: false, error: "founder_service_required" });
   }
   const serviceSummary = isPro
     ? null
@@ -2591,7 +2472,7 @@ router.post("/:idOrSlug/book", handleBookingUpload, async (req, res) => {
                 },
           error: null,
         }
-      : getBookingVehicleForClient(client, vehicleId);
+      : getBookingVehicleForClient(client, includedWash?.vehicle_id || vehicleId);
   if (vehicleError) {
     return res.status(400).json({ ok: false, error: vehicleError });
   }
@@ -2605,18 +2486,13 @@ router.post("/:idOrSlug/book", handleBookingUpload, async (req, res) => {
   if (slotHasPassed(date, slot)) {
     return res.status(400).json({ ok: false, error: "slot_already_passed" });
   }
-
-  const normalizedLocation = typeof location === "string" ? location.toLowerCase() : "";
-  const loc = isPro
-    ? "atelier"
-    : normalizedLocation === "domicile"
-      ? "domicile"
-      : normalizedLocation === "atelier"
-        ? "atelier"
-        : null;
-  if (!isPro && !loc) {
-    return res.status(400).json({ ok: false, error: "location_required" });
+  if (!studio.openingDays.includes(weekday(date))) {
+    return res.status(400).json({ ok: false, error: "closed_day" });
   }
+  if (date > lastBookableDate(client, studio)) {
+    return res.status(400).json({ ok: false, error: "too_far_ahead" });
+  }
+  const loc = "atelier";
 
   const existing = getAppointmentByDateAndSlot(date, slot);
   const isMineActive =
@@ -2625,9 +2501,8 @@ router.post("/:idOrSlug/book", handleBookingUpload, async (req, res) => {
     (existing.status === "requested" || existing.status === "confirmed");
   const canUpdateExisting = isPro && isMineActive;
 
-  if (
-    !isPro && acceptedQuotePhotoUrls.length === 0
-  ) {
+  const isCareQuote = !!acceptedQuote?.serviceItems.some((item) => item.key.startsWith("care-"));
+  if (!isPro && !includedWash && !isCareQuote && acceptedQuotePhotoUrls.length === 0) {
     return res.status(400).json({ ok: false, error: "photos_required" });
   }
 
@@ -2721,9 +2596,15 @@ router.post("/:idOrSlug/book", handleBookingUpload, async (req, res) => {
           })),
           status: "confirmed",
           priceStatus: isPro ? "not_required" : "approved",
-          approvedCredits: isPro ? 0 : null,
-          creditsCharged: 0,
+          eveDropOff: req.body?.eveDropOff === "true",
         });
+        if (includedWash) {
+          finalizeIncludedAppointment(
+            createdId,
+            studio.carePrices[includedPlan.key][includedWash.vehicle_size],
+          );
+          if (!bookWash(includedWash.id, createdId)) throw new Error("no_included_care");
+        }
         if (acceptedQuote) {
           finalizeAppointmentFromPaidQuote(createdId, {
             amountCents: acceptedQuote.amountDueCents || acceptedQuote.estimatedPriceCents,
@@ -2770,7 +2651,14 @@ router.post("/:idOrSlug/book", handleBookingUpload, async (req, res) => {
         date,
         time: normalizedTime,
         location: loc,
-        clientNote: normalizedClientNote,
+        clientNote:
+          [
+            includedPlan && `Compris dans ${includedPlan.name}`,
+            req.body?.eveDropOff === "true" && "Dépôt la veille au soir",
+            normalizedClientNote,
+          ]
+            .filter(Boolean)
+            .join(" · ") || null,
         clientImageCount,
         serviceItems: services,
         appointmentId,
@@ -2784,7 +2672,7 @@ router.post("/:idOrSlug/book", handleBookingUpload, async (req, res) => {
       console.error("[MAIL] notif book:", error);
     }
 
-    if (isPro || acceptedQuote) {
+    if (isPro || acceptedQuote || includedWash) {
       try {
         await sendClientAppointmentStatusEmail({
           client,
@@ -3066,7 +2954,7 @@ router.post("/:idOrSlug/cases/:caseId/open", (req, res) => {
   try {
     // Le contenu (lots possibles) pour l'animation, avant le tirage serveur.
     const pendingCase = listPendingCaseOpenings(client.id).find((c) => c.id === caseId);
-    const tiers = pendingCase ? caseTiersForCredits(pendingCase.credits) : [];
+    const tiers = pendingCase ? caseTiers(pendingCase.multiplier) : [];
 
     const result = openCaseOpening(caseId, client.id);
     if (!result.ok) {

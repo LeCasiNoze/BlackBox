@@ -49,13 +49,18 @@ function collectTable(tableName, orderBy = "id ASC") {
 function buildExportPayload() {
   return {
     exportedAt: nowUnix(),
-    version: 2,
+    version: 3,
     tables: {
       clients: collectTable("clients"),
       vehicles: collectTable("vehicles"),
       appointments: collectTable("appointments"),
       appointmentPhotos: collectTable("appointment_photos"),
       rewardRedemptions: collectTable("reward_redemptions"),
+      subscriptions: collectTable("subscriptions"),
+      subscriptionPayments: collectTable("subscription_payments"),
+      subscriptionWashes: collectTable("subscription_washes"),
+      subscriptionBenefitUses: collectTable("subscription_benefit_uses"),
+      subscriptionEvents: collectTable("subscription_events"),
       exportJobs: collectTable("export_jobs", "created_at DESC"),
     },
     uploads: listFilesRecursively(UPLOADS_DIR),

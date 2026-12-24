@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS clients (
                     CHECK (client_type IN ('bbx', 'data', 'pro')),
   is_founder        INTEGER NOT NULL DEFAULT 0
                     CHECK (is_founder IN (0, 1)),
+  -- Statut Fondateur acquis a vie, independant d'un abonnement.
+  founder_lifetime  INTEGER NOT NULL DEFAULT 0,
   founder_media_url TEXT,
 
   address_line1     TEXT,
@@ -142,6 +144,8 @@ CREATE TABLE IF NOT EXISTS appointments (
               CHECK (is_public IN (0, 1)),
   location    TEXT
               CHECK(location IN ('atelier', 'domicile')) DEFAULT 'atelier',
+  -- Vehicule depose la veille au soir.
+  eve_drop_off INTEGER NOT NULL DEFAULT 0,
 
   created_at  INTEGER NOT NULL,
   updated_at  INTEGER NOT NULL
@@ -598,3 +602,130 @@ CREATE TABLE IF NOT EXISTS landing_events (
 CREATE INDEX IF NOT EXISTS idx_landing_events_type ON landing_events(event_type);
 CREATE INDEX IF NOT EXISTS idx_landing_events_created ON landing_events(created_at);
 CREATE INDEX IF NOT EXISTS idx_landing_events_visitor ON landing_events(visitor_id);
+
+-- ============================
+-- ABONNEMENTS (SumUp, carte enregistree, prelevement par notre serveur)
+-- ============================
+CREATE TABLE IF NOT EXISTS subscriptions (
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  client_id           INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  vehicle_id          INTEGER REFERENCES vehicles(id) ON DELETE SET NULL,
+  vehicle_label       TEXT,
+  vehicle_size        TEXT NOT NULL DEFAULT 'standard'
+                      CHECK (vehicle_size IN ('standard', 'large')),
+  plan_key            TEXT NOT NULL,
+  base_price_cents    INTEGER NOT NULL,
+  surcharge_cents     INTEGER NOT NULL DEFAULT 0,
+  interval_months     INTEGER NOT NULL,
+  -- incomplete : carte pas encore enregistree ou premier paiement refuse.
+  status              TEXT NOT NULL DEFAULT 'incomplete'
+                      CHECK (status IN ('incomplete', 'active', 'past_due', 'ended')),
+  started_on          TEXT,
+  commitment_end      TEXT,
+  -- La periode n commence a anchor_on + (n - anchor_period) * interval_months.
+  anchor_on           TEXT,
+  anchor_period       INTEGER NOT NULL DEFAULT 0,
+  sumup_customer_id   TEXT NOT NULL UNIQUE,
+  setup_checkout_id   TEXT,
+  card_token          TEXT,
+  card_label          TEXT,
+  consent_text        TEXT,
+  consent_at          INTEGER,
+  condition_score     INTEGER,
+  -- requested : motif legitime en attente de Bryan (prelevements suspendus).
+  cancel_status       TEXT CHECK (cancel_status IN ('requested', 'scheduled')),
+  cancel_reason       TEXT,
+  cancel_comment      TEXT,
+  cancel_requested_at INTEGER,
+  end_on              TEXT,
+  end_reason          TEXT,
+  refund_due_cents    INTEGER NOT NULL DEFAULT 0,
+  renewal_notice_for  TEXT,
+  created_at          INTEGER NOT NULL,
+  updated_at          INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_subscriptions_client ON subscriptions(client_id);
+CREATE INDEX IF NOT EXISTS idx_subscriptions_status ON subscriptions(status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_subscriptions_one_per_vehicle
+  ON subscriptions(vehicle_id) WHERE status IN ('active', 'past_due');
+
+-- Une ligne par periode : la contrainte UNIQUE interdit de facturer deux fois
+-- la meme periode.
+CREATE TABLE IF NOT EXISTS subscription_payments (
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  subscription_id     INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+  client_id           INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  period_index        INTEGER NOT NULL,
+  period_start        TEXT NOT NULL,
+  period_end          TEXT NOT NULL,
+  amount_cents        INTEGER NOT NULL,
+  discount_percent    INTEGER NOT NULL DEFAULT 0,
+  status              TEXT NOT NULL DEFAULT 'pending'
+                      CHECK (status IN ('pending', 'processing', 'paid', 'failed', 'refunded')),
+  attempts            INTEGER NOT NULL DEFAULT 0,
+  next_attempt_on     TEXT,
+  checkout_reference  TEXT UNIQUE,
+  checkout_id         TEXT UNIQUE,
+  last_error          TEXT,
+  bc_points_granted   INTEGER NOT NULL DEFAULT 0,
+  processing_at       INTEGER,
+  paid_at             INTEGER,
+  created_at          INTEGER NOT NULL,
+  updated_at          INTEGER NOT NULL,
+  UNIQUE (subscription_id, period_index)
+);
+
+CREATE INDEX IF NOT EXISTS idx_subscription_payments_client
+  ON subscription_payments(client_id, paid_at DESC);
+CREATE INDEX IF NOT EXISTS idx_subscription_payments_status
+  ON subscription_payments(status);
+
+CREATE TABLE IF NOT EXISTS subscription_washes (
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  subscription_id     INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+  client_id           INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  payment_id          INTEGER NOT NULL UNIQUE REFERENCES subscription_payments(id) ON DELETE CASCADE,
+  available_from      TEXT NOT NULL,
+  -- Dernier jour utilisable : la fin de la periode suivante (report unique).
+  expires_on          TEXT NOT NULL,
+  status              TEXT NOT NULL DEFAULT 'available'
+                      CHECK (status IN ('available', 'booked', 'used', 'expired')),
+  appointment_id      INTEGER REFERENCES appointments(id) ON DELETE SET NULL,
+  reminder_sent_at    INTEGER,
+  expiry_reminder_sent_at INTEGER,
+  created_at          INTEGER NOT NULL,
+  updated_at          INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_subscription_washes_client
+  ON subscription_washes(client_id, status);
+CREATE INDEX IF NOT EXISTS idx_subscription_washes_appointment
+  ON subscription_washes(appointment_id);
+
+CREATE TABLE IF NOT EXISTS subscription_benefit_uses (
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  subscription_id     INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+  benefit_key         TEXT NOT NULL,
+  used_on             TEXT NOT NULL,
+  created_at          INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS subscription_photos (
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  subscription_id     INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+  url                 TEXT NOT NULL,
+  created_at          INTEGER NOT NULL
+);
+
+-- Journal : sert de preuve en cas de contestation d'un prelevement.
+CREATE TABLE IF NOT EXISTS subscription_events (
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  subscription_id     INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+  type                TEXT NOT NULL,
+  detail              TEXT,
+  created_at          INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_subscription_events_subscription
+  ON subscription_events(subscription_id, created_at);

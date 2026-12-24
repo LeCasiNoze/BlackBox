@@ -21,6 +21,8 @@ const authRoutes = require("./routes/auth");
 const clientApiRoutes = require("./routes/clientApi");
 const adminApiRoutes = require("./routes/adminApi");
 const paymentRoutes = require("./routes/payments");
+const subscriptionRoutes = require("./routes/subscriptions");
+const adminSubscriptionRoutes = require("./routes/adminSubscriptions");
 const { ensureDemoClient, renumberCardCodes, expireTemporaryFounders } = require("./db/clients");
 const { getCompanyInfo } = require("./db/settings");
 const { startAppointmentReminderScheduler } = require("./services/appointmentReminderScheduler");
@@ -29,6 +31,7 @@ const { startInactivityReminderScheduler } = require("./services/inactivityRemin
 const { startReviewRequestScheduler } = require("./services/reviewRequestScheduler");
 const { startQuoteReminderScheduler } = require("./services/quoteReminderScheduler");
 const { startAppointmentQuoteExpiryScheduler } = require("./services/appointmentQuoteExpiryScheduler");
+const { startSubscriptionScheduler } = require("./services/subscriptionBilling");
 const { sendSeoHtml } = require("./services/seoRenderer");
 
 if (process.env.SEED_DEMO_CLIENT === "true") {
@@ -71,6 +74,7 @@ startInactivityReminderScheduler();
 startReviewRequestScheduler();
 startQuoteReminderScheduler();
 startAppointmentQuoteExpiryScheduler();
+startSubscriptionScheduler();
 
 // Protections HTTP sans impact sur le parcours de connexion existant.
 app.disable("x-powered-by");
@@ -99,6 +103,8 @@ app.use("/uploads", express.static(UPLOADS_DIR));
 
 app.use("/api/client", clientApiRoutes);
 app.use("/api/payments", paymentRoutes);
+app.use("/api/subscriptions", subscriptionRoutes);
+app.use("/api/admin/subscriptions", requireAdminApiAuth, adminSubscriptionRoutes);
 app.use("/api/admin", requireAdminApiAuth, adminApiRoutes);
 app.use("/", authRoutes);
 
@@ -177,7 +183,7 @@ app.get(/^\/preparation-vente(\/.*)?$/, (req, res) => {
   sendSeoHtml(res, distDir, req.path);
 });
 
-app.get("/nettoyage-voiture-louhans", (req, res) => {
+app.get(["/nettoyage-voiture-louhans", "/abonnements", "/resiliation"], (req, res) => {
   sendSeoHtml(res, distDir, req.path);
 });
 

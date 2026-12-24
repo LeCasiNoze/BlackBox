@@ -1,4 +1,5 @@
 const { db, nowUnix } = require("./index");
+const { releaseWashForAppointment } = require("./subscriptions");
 
 const APPOINTMENT_SLOTS = ["morning", "afternoon"];
 const CLEANLINESS_LEVELS = [
@@ -59,22 +60,8 @@ function normalizeServiceLevel(value) {
   return null;
 }
 
-function serviceLevelCredits(value) {
-  const normalized = normalizeServiceLevel(value);
-  if (normalized === "dirty") return 3;
-  if (normalized === "correct") return 2;
-  return 1;
-}
-
 function sanitizeCleanlinessRating(value) {
   return normalizeCleanlinessRating(value);
-}
-
-function cleanlinessPenaltyCredits(value) {
-  const normalized = normalizeCleanlinessRating(value);
-  if (normalized === "correct") return 1;
-  if (normalized === "dirty") return 2;
-  return 0;
 }
 
 function slotOrderSql(column = "slot") {
@@ -117,6 +104,8 @@ function getAppointmentsForClient(clientId, options = {}) {
       `
       SELECT
         a.*,
+        (SELECT s.plan_key FROM subscription_washes w JOIN subscriptions s ON s.id = w.subscription_id
+           WHERE w.appointment_id = a.id LIMIT 1) AS included_plan_key,
         c.full_name,
         c.card_code,
         COALESCE(NULLIF(a.vehicle_text, ''), v.label, '') AS vehicle_label,
@@ -185,6 +174,8 @@ function getAppointmentById(id) {
         `
         SELECT
           a.*,
+          (SELECT s.plan_key FROM subscription_washes w JOIN subscriptions s ON s.id = w.subscription_id
+             WHERE w.appointment_id = a.id LIMIT 1) AS included_plan_key,
           c.full_name,
           c.card_code,
           COALESCE(NULLIF(a.vehicle_text, ''), v.label, '') AS vehicle_label,
@@ -217,18 +208,13 @@ function createRequestedAppointmentForSlot({
   standardPriceCents = null,
   status = "requested",
   priceStatus = "pending_admin",
-  approvedCredits = null,
-  creditsCharged = 0,
+  eveDropOff = false,
 }) {
   const now = nowUnix();
   const normalizedSlot = normalizeAppointmentSlot(slot, time);
   const normalizedTime = time || defaultTimeForSlot(normalizedSlot);
   const normalizedLocation = sanitizeLocation(location);
   const normalizedServiceLevel = normalizeServiceLevel(serviceLevel) || "clean";
-  // Les colonnes de credits restent presentes pour lire l'historique, mais les
-  // nouveaux rendez-vous n'en demandent ni n'en consomment plus.
-  const requestedCredits = 0;
-
   const info = db
     .prepare(
       `
@@ -243,11 +229,8 @@ function createRequestedAppointmentForSlot({
         client_note,
         location,
         client_cleanliness_estimate,
-        requested_credits,
-        approved_credits,
-        credits_charged,
         price_status,
-        credits_charged_at,
+        eve_drop_off,
         service_key,
         service_label,
         service_items_json,
@@ -257,7 +240,7 @@ function createRequestedAppointmentForSlot({
         created_at,
         updated_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
     )
     .run(
@@ -271,11 +254,8 @@ function createRequestedAppointmentForSlot({
       clientNote || null,
       normalizedLocation,
       normalizedServiceLevel,
-      requestedCredits,
-      approvedCredits,
-      creditsCharged,
       priceStatus,
-      creditsCharged > 0 ? now : null,
+      eveDropOff ? 1 : 0,
       serviceKey || null,
       serviceLabel || null,
       Array.isArray(serviceItems) && serviceItems.length > 0 ? JSON.stringify(serviceItems) : null,
@@ -332,10 +312,6 @@ function updateAppointmentForClientSlot({
           vehicle_id = COALESCE(?, vehicle_id),
           vehicle_text = COALESCE(?, vehicle_text),
           client_cleanliness_estimate = COALESCE(?, client_cleanliness_estimate),
-          requested_credits = CASE
-            WHEN ? IS NOT NULL THEN 0
-            ELSE requested_credits
-          END,
           service_key = COALESCE(?, service_key),
           service_label = COALESCE(?, service_label),
           service_items_json = COALESCE(?, service_items_json),
@@ -354,7 +330,6 @@ function updateAppointmentForClientSlot({
       vehicleId || null,
       vehicleText || null,
       normalizedServiceLevel,
-      normalizedServiceLevel,
       serviceKey || null,
       serviceLabel || null,
       Array.isArray(serviceItems) && serviceItems.length > 0 ? JSON.stringify(serviceItems) : null,
@@ -368,8 +343,14 @@ function updateAppointmentForClientSlot({
   return info.changes;
 }
 
+function isIncludedCare(appointmentId) {
+  return !!db
+    .prepare(`SELECT 1 FROM subscription_washes WHERE appointment_id = ? LIMIT 1`)
+    .get(appointmentId);
+}
+
 // Deconfirmation admin: repasse le RDV en attente de tarification en euros.
-// Les anciennes informations de credits restent intactes pour l'historique.
+// Un soin inclus dans un abonnement n'a pas de tarif a refaire.
 function revertAppointmentToRequested(id) {
   return db.transaction((appointmentId) => {
     const appointment = getAppointmentById(appointmentId);
@@ -378,6 +359,7 @@ function revertAppointmentToRequested(id) {
     const clientRow = db
       .prepare(`SELECT client_type FROM clients WHERE id = ? LIMIT 1`)
       .get(appointment.client_id);
+    const keepsPrice = isIncludedCare(appointmentId);
     const isPro =
       (clientRow && clientRow.client_type === "pro") || appointment.price_status === "not_required";
 
@@ -391,8 +373,8 @@ function revertAppointmentToRequested(id) {
       WHERE id = ?
     `,
     ).run(
-      isPro ? "confirmed" : "requested",
-      isPro ? "not_required" : "pending_admin",
+      isPro || keepsPrice ? "confirmed" : "requested",
+      isPro ? "not_required" : keepsPrice ? "approved" : "pending_admin",
       nowUnix(),
       appointmentId,
     );
@@ -450,6 +432,14 @@ function reviewAppointmentPrice(
       return { ok: true, appointment: getAppointmentById(appointmentId) };
     }
 
+    if (isIncludedCare(appointmentId)) {
+      db.prepare(
+        `UPDATE appointments SET price_status = 'approved', status = 'confirmed', updated_at = ?
+         WHERE id = ?`,
+      ).run(nowUnix(), appointmentId);
+      return { ok: true, appointment: getAppointmentById(appointmentId) };
+    }
+
     const approvedPriceCents = Number(customPriceCents);
     if (!Number.isFinite(approvedPriceCents) || approvedPriceCents <= 0) {
       return { ok: false, error: "price_required", appointment };
@@ -499,16 +489,13 @@ function acceptAppointmentPriceForClient(appointmentId, clientId) {
     if (!appointment || appointment.client_id !== ownerId) {
       return { ok: false, error: "appointment_not_found" };
     }
-    if (appointment.price_status === "waiting_client_approval") {
-      return { ok: false, error: "credits_disabled" };
-    }
     if (appointment.price_status !== "waiting_payment") {
       return { ok: false, error: "price_not_waiting" };
     }
     if (Number(appointment.approved_price_cents || 0) > 0) {
       return { ok: false, error: "payment_required" };
     }
-    return { ok: false, error: "credits_disabled" };
+    return { ok: false, error: "price_not_ready" };
   })(appointmentId, clientId);
 }
 
@@ -545,18 +532,32 @@ function markAppointmentClientPhotosAdded(appointmentId) {
     .run(nowUnix(), appointmentId).changes;
 }
 
-function cancelAppointmentAndRefund(id) {
-  return db
-    .prepare(
-      `
-      UPDATE appointments
-      SET status = 'cancelled',
-          price_status = 'declined',
-          updated_at = ?
-      WHERE id = ?
-    `,
-    )
-    .run(nowUnix(), id).changes;
+function cancelAppointmentAndRefund(id, { byWorkshop = false } = {}) {
+  return db.transaction(() => {
+    releaseWashForAppointment(id, { byWorkshop });
+    return db
+      .prepare(
+        `
+        UPDATE appointments
+        SET status = 'cancelled',
+            price_status = 'declined',
+            updated_at = ?
+        WHERE id = ?
+      `,
+      )
+      .run(nowUnix(), id).changes;
+  })();
+}
+
+// Soin compris dans un abonnement : le tarif normal reste affiche barre, rien
+// n'est du.
+function finalizeIncludedAppointment(id, normalPriceCents) {
+  db.prepare(
+    `UPDATE appointments
+     SET standard_price_cents = ?, approved_price_cents = 0, amount_paid_cents = 0,
+         price_status = 'approved', status = 'confirmed', quote_expires_at = NULL, updated_at = ?
+     WHERE id = ?`,
+  ).run(normalPriceCents, nowUnix(), id);
 }
 
 function updateAppointmentTimeForClient(clientId, dateStr, time, clientNote, slot, location, vehicleId) {
@@ -610,6 +611,8 @@ function getAllAppointmentsWithClient(limit = 300) {
       `
       SELECT
         a.*,
+        (SELECT s.plan_key FROM subscription_washes w JOIN subscriptions s ON s.id = w.subscription_id
+           WHERE w.appointment_id = a.id LIMIT 1) AS included_plan_key,
         c.full_name,
         c.card_code,
         COALESCE(NULLIF(a.vehicle_text, ''), v.label, '') AS vehicle_label,
@@ -655,45 +658,6 @@ function updateAppointmentStatus(id, newStatus) {
     .run(newStatus, now, newStatus, now, id).changes;
 }
 
-function syncAppointmentCleanlinessPenaltyInTransaction(appointmentId) {
-  const appointment = db
-    .prepare(
-      `
-      SELECT
-        a.id,
-        a.client_id,
-        a.status,
-        a.cleanliness_rating,
-        COALESCE(a.cleanliness_penalty_applied, 0) AS cleanliness_penalty_applied,
-        c.client_type AS client_type
-      FROM appointments a
-      JOIN clients c ON c.id = a.client_id
-      WHERE a.id = ?
-      LIMIT 1
-    `,
-    )
-    .get(appointmentId);
-
-  if (!appointment) {
-    return null;
-  }
-
-  const currentPenalty = Number(appointment.cleanliness_penalty_applied || 0);
-  return {
-    appointmentId,
-    currentPenalty,
-    targetPenalty: currentPenalty,
-    delta: 0,
-    disabled: true,
-  };
-}
-
-function syncAppointmentCleanlinessPenalty(id) {
-  return db.transaction((appointmentId) =>
-    syncAppointmentCleanlinessPenaltyInTransaction(appointmentId),
-  )(id);
-}
-
 function updateAppointmentAdminWorkspace(id, { adminNote, cleanlinessRating } = {}) {
   return db.transaction((appointmentId) => {
     const changes = db
@@ -712,10 +676,6 @@ function updateAppointmentAdminWorkspace(id, { adminNote, cleanlinessRating } = 
         nowUnix(),
         appointmentId,
       ).changes;
-
-    if (changes) {
-      syncAppointmentCleanlinessPenaltyInTransaction(appointmentId);
-    }
 
     return changes;
   })(id);
@@ -910,12 +870,12 @@ module.exports = {
   acceptAppointmentPriceForClient,
   cancelAppointmentForClientOnDate,
   cancelAppointmentAndRefund,
-  cleanlinessPenaltyCredits,
   createRequestedAppointment,
   createRequestedAppointmentForSlot,
   defaultTimeForSlot,
   expireUnpaidAppointmentQuotes,
   finalizeAppointmentFromPaidQuote,
+  finalizeIncludedAppointment,
   formatDateLocal,
   getAllAppointmentsWithClient,
   getAppointmentByDate,
@@ -928,6 +888,7 @@ module.exports = {
   getClientCleanlinessAverage,
   getPublicAppointmentsFeed,
   hasAppointmentPhotos,
+  isIncludedCare,
   insertAppointmentPhoto,
   markAppointmentClientPhotosAdded,
   normalizeCleanlinessRating,
@@ -936,8 +897,6 @@ module.exports = {
   reviewAppointmentPrice,
   revertAppointmentToRequested,
   sanitizeCleanlinessRating,
-  serviceLevelCredits,
-  syncAppointmentCleanlinessPenalty,
   updateAppointmentAdminNote,
   updateAppointmentAdminWorkspace,
   updateAppointmentCleanlinessRating,

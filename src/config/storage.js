@@ -12,6 +12,7 @@ const QUOTES_UPLOAD_DIR = path.join(UPLOADS_DIR, "quotes");
 const PARTNER_ORDERS_UPLOAD_DIR = path.join(UPLOADS_DIR, "partner-orders");
 const FOUNDERS_UPLOAD_DIR = path.join(UPLOADS_DIR, "founders");
 const VEHICLES_UPLOAD_DIR = path.join(UPLOADS_DIR, "vehicles");
+const SUBSCRIPTIONS_UPLOAD_DIR = path.join(UPLOADS_DIR, "subscriptions");
 const EXPORTS_DIR = path.join(DATA_DIR, "exports");
 
 function ensureDir(dirPath) {
@@ -30,6 +31,7 @@ module.exports = {
   PARTNER_ORDERS_UPLOAD_DIR,
   FOUNDERS_UPLOAD_DIR,
   VEHICLES_UPLOAD_DIR,
+  SUBSCRIPTIONS_UPLOAD_DIR,
   EXPORTS_DIR,
   ensureDir,
 };

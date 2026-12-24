@@ -1,4 +1,5 @@
 const { db, nowUnix } = require("./index");
+const { SUBSCRIPTION_PLANS } = require("../config/subscriptionPlans");
 
 function getSetting(key) {
   const row = db.prepare(`SELECT value FROM app_settings WHERE key = ? LIMIT 1`).get(key);
@@ -56,7 +57,60 @@ function setCompanyInfo(input = {}) {
   return next;
 }
 
+const STUDIO_KEY = "studio_settings";
+const PLAN_KEYS = SUBSCRIPTION_PLANS.map((plan) => plan.key);
+
+// Reglages de l'atelier. Un tarif absent (null) n'est jamais remplace par un
+// montant par defaut : le site affiche alors "sur devis".
+function normalizeStudioSettings(input = {}) {
+  const cents = (value) => {
+    const amount = Math.round(Number(value));
+    return value !== null && value !== "" && Number.isFinite(amount) && amount >= 0 ? amount : null;
+  };
+  const days = Array.isArray(input.openingDays)
+    ? [...new Set(input.openingDays.map(Number))].filter((day) => day >= 0 && day <= 6).sort()
+    : [];
+  const window = (value, fallback) => {
+    const count = Math.round(Number(value));
+    return count >= 7 && count <= 365 ? count : fallback;
+  };
+  return {
+    carePrices: Object.fromEntries(
+      PLAN_KEYS.map((key) => [
+        key,
+        {
+          standard: cents(input.carePrices?.[key]?.standard ?? null) || null,
+          large: cents(input.carePrices?.[key]?.large ?? null) || null,
+        },
+      ]),
+    ),
+    // 0 est un choix valable : pas de supplement pour cette formule.
+    surcharges: Object.fromEntries(
+      PLAN_KEYS.map((key) => [key, cents(input.surcharges?.[key] ?? null)]),
+    ),
+    openingDays: days.length ? days : [2, 3, 4, 5, 6],
+    bookingDays: window(input.bookingDays, 60),
+    priorityBookingDays: window(input.priorityBookingDays, 90),
+  };
+}
+
+function getStudioSettings() {
+  try {
+    return normalizeStudioSettings(JSON.parse(getSetting(STUDIO_KEY) || "{}"));
+  } catch (_error) {
+    return normalizeStudioSettings();
+  }
+}
+
+function setStudioSettings(input) {
+  const next = normalizeStudioSettings(input);
+  setSetting(STUDIO_KEY, JSON.stringify(next));
+  return next;
+}
+
 module.exports = {
+  getStudioSettings,
+  setStudioSettings,
   COMPANY_FIELDS,
   getCompanyInfo,
   getSetting,

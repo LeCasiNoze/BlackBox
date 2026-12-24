@@ -23,6 +23,10 @@ function getAdminMonthlyStats(year, monthIndex) {
          SELECT amount_cents, paid_at
          FROM topup_orders
          WHERE offer_key = 'founder-access' AND status IN ('paid', 'processed')
+         UNION ALL
+         SELECT amount_cents, paid_at
+         FROM subscription_payments
+         WHERE status = 'paid'
        )
        WHERE paid_at >= ? AND paid_at < ?`,
     )
@@ -54,7 +58,17 @@ function getAdminMonthlyStats(year, monthIndex) {
     .prepare(`SELECT COUNT(*) AS n FROM events WHERE is_active = 1`)
     .get();
 
+  const subscriptions = db
+    .prepare(
+      `SELECT COUNT(*) AS n,
+              COALESCE(SUM((base_price_cents + surcharge_cents) * 1.0 / interval_months), 0) AS monthly
+       FROM subscriptions WHERE status IN ('active', 'past_due')`,
+    )
+    .get();
+
   return {
+    activeSubscriptions: subscriptions.n,
+    monthlyRecurringCents: Math.round(subscriptions.monthly),
     year: y,
     monthIndex: m,
     revenueCents: revenue?.cents || 0,

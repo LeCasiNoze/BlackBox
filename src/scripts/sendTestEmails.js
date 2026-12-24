@@ -32,11 +32,6 @@ function buildTestClient(email, overrides = {}) {
     founder_media_url: null,
     vehicle_model: "BMW M3",
     vehicle_plate: "AB-123-CD",
-    formula_name: "Formule 10 nettoyages",
-    formula_total: 10,
-    formula_remaining: 9,
-    formula_purchased_at: 1780963200,
-    formula_expires_at: 1812499200,
     terms_accepted_at: 1781010600,
     bc_points: 1200,
     ...overrides,
@@ -64,7 +59,6 @@ async function run() {
     sendAdminRewardRedemption,
     sendClientAppointmentReminderEmail,
     sendClientAppointmentStatusEmail,
-    sendClientFormulaRecap,
     sendClientWelcomeEmail,
   } = require("../email");
 
@@ -78,7 +72,6 @@ async function run() {
   const baseClient = buildTestClient(targetEmail);
   const founderClient = buildTestClient(targetEmail, {
     is_founder: 1,
-    formula_name: "Formule Fondateur",
   });
 
   const exportBuffer = Buffer.from(
@@ -102,10 +95,6 @@ async function run() {
     {
       label: "welcome-founder",
       run: () => sendClientWelcomeEmail(founderClient),
-    },
-    {
-      label: "formula-recap",
-      run: () => sendClientFormulaRecap(baseClient),
     },
     {
       label: "admin-notification-book",

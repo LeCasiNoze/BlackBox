@@ -7,6 +7,7 @@ const {
   CLIENT_PORTAL_BASE_URL,
 } = process.env;
 
+const { getSubscriptionPlan } = require("./config/subscriptionPlans");
 const { sendClientPush, sendAdminPush } = require("./services/webPush");
 
 // Notification push couplee a un email client (deep-link vers le RDV ou le devis).
@@ -61,34 +62,6 @@ function formatDateFr(dateStr) {
   });
 }
 
-function formatUnixDateFr(timestamp) {
-  if (!timestamp) return "Non renseignee";
-  const date = new Date(Number(timestamp) * 1000);
-  if (Number.isNaN(date.getTime())) return "Non renseignee";
-
-  return date.toLocaleDateString("fr-FR", {
-    day: "2-digit",
-    month: "long",
-    year: "numeric",
-    timeZone: "Europe/Paris",
-  });
-}
-
-function formatUnixDateTimeFr(timestamp) {
-  if (!timestamp) return "Non renseignee";
-  const date = new Date(Number(timestamp) * 1000);
-  if (Number.isNaN(date.getTime())) return "Non renseignee";
-
-  return date.toLocaleString("fr-FR", {
-    day: "2-digit",
-    month: "long",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "Europe/Paris",
-  });
-}
-
 function formatEuros(cents) {
   return new Intl.NumberFormat("fr-FR", {
     style: "currency",
@@ -138,10 +111,14 @@ function basePortalUrl() {
 
 function clientPortalUrl(client) {
   const slug = client.slug || client.card_code || client.cardCode;
-  const clientType = client.client_type || client.clientType || "bbx";
   const base = basePortalUrl();
   if (!base || !slug) return "";
   return `${base}/card/${encodeURIComponent(slug)}`;
+}
+
+function clientAppointmentUrl(client, appointmentId) {
+  const portalUrl = clientPortalUrl(client);
+  return portalUrl ? `${portalUrl}?view=history&appointmentId=${appointmentId}` : "";
 }
 
 // Lien profond vers le devis du client (ouvre directement le détail du devis).
@@ -158,18 +135,6 @@ function clientQuoteUrl(client, quoteId = null) {
 function adminQuoteUrl(quoteId = null) {
   const base = (ADMIN_DASHBOARD_URL || `${basePortalUrl()}/admin` || "/admin").replace(/\/+$/, "");
   return `${base}/devis${quoteId ? `?quoteId=${quoteId}` : ""}`;
-}
-
-function serviceLevelLabel(level) {
-  if (level === "dirty") return "Sale";
-  if (level === "correct") return "Correct";
-  return "Propre";
-}
-
-function clientTermsUrl(client) {
-  const portalUrl = clientPortalUrl(client);
-  if (!portalUrl) return "";
-  return `${portalUrl}/conditions`;
 }
 
 function absoluteUrlMaybe(url) {
@@ -407,7 +372,7 @@ function brandEmailShell({
                       <div style="font-weight:800;color:#e8c98a;letter-spacing:0.15em;text-transform:uppercase;margin-bottom:4px;">
                         BRYAN CARS DETAILING · BLACKBOX
                       </div>
-                      Louhans (71500), Saône-et-Loire &amp; Région. Atelier &amp; A Domicile.
+                      Louhans (71500), Saône-et-Loire. Atelier sur rendez-vous.
                     </td>
                   </tr>
                 </table>
@@ -1126,10 +1091,7 @@ async function sendReferralRewardAvailableNotification({ client }) {
 
 async function sendClientQuoteReminderEmail({ client, quote, isSecondReminder = false }) {
   const estimatedPriceCents = Number(quote?.amountDueCents || quote?.estimatedPriceCents) || 0;
-  const legacyCredits = Number(quote?.estimatedCredits) || 0;
-  const quoteValue = estimatedPriceCents > 0
-    ? formatEuros(estimatedPriceCents)
-    : `${legacyCredits} crédit${legacyCredits > 1 ? "s" : ""} (devis historique)`;
+  const quoteValue = formatEuros(estimatedPriceCents);
   const fullName = fallbackClientName(client);
   const targetUrl = clientQuoteUrl(client, quote?.id);
 
@@ -1255,70 +1217,6 @@ Admin : ${adminUrl}
   });
 }
 
-async function sendClientFormulaRecap(client) {
-  if (!client?.email) {
-    console.warn("[MAIL] Email client absent, recap formule ignore.");
-    return false;
-  }
-
-  const fullName = fallbackClientName(client);
-  const portalUrl = clientPortalUrl(client);
-  const termsUrl = clientTermsUrl(client);
-  const acceptedAt = formatUnixDateTimeFr(
-    client.terms_accepted_at ?? client.termsAcceptedAt,
-  );
-
-  pushClient(client, {
-    title: "Votre espace est a jour",
-    body: "Retrouvez vos rendez-vous, paiements et avantages Bryan Cars.",
-  });
-
-  const subject = "[Bryan Cars] Votre espace client";
-  const text = `
-Bonjour ${fullName},
-
-Votre espace Bryan Cars est actif.
-
-Conditions acceptees le : ${acceptedAt}
-Espace client : ${portalUrl || "Lien indisponible"}
-Conditions et reglement : ${termsUrl || portalUrl || "Lien indisponible"}
-  `.trim();
-
-  const html = brandEmailShell({
-    eyebrow: "Espace client",
-    title: "Votre espace Bryan Cars",
-    subtitle: "Vos rendez-vous, paiements, photos et avantages sont centralises ici.",
-    preheader: "Votre espace client est actif",
-    bodyHtml: `
-      ${metricRows([
-        { label: "Statut", value: "Acces actif" },
-        { label: "Conditions", value: acceptedAt },
-      ])}
-      ${panelCard({
-        title: "Validite et acces",
-        description: "Tout est centralise ici pour garder votre suivi clair en quelques secondes.",
-        bodyHtml: `
-          ${infoRows([
-            { label: "Conditions acceptees le", value: acceptedAt },
-            { label: "Espace client", value: portalUrl || "Lien indisponible" },
-          ])}
-          ${actionButtons([
-            portalUrl ? { label: "Ouvrir mon espace client", href: portalUrl, tone: "primary" } : null,
-            termsUrl ? { label: "Relire les conditions", href: termsUrl, tone: "ghost" } : null,
-          ])}
-        `,
-      })}
-    `,
-  });
-
-  return sendBrevoEmail({
-    to: [{ email: client.email, name: fullName }],
-    subject,
-    html,
-    text,
-  });
-}
-
 async function sendClientWelcomeEmail(client) {
   if (!client?.email) {
     console.warn("[MAIL] Email client absent, welcome ignore.");
@@ -1397,6 +1295,14 @@ Lien d'acces : ${portalUrl || "Lien indisponible"}
     html,
     text,
   });
+}
+
+function appointmentExtraRows(appointment) {
+  const plan = getSubscriptionPlan(appointment.included_plan_key);
+  return [
+    plan ? { label: "Prix", value: `0,00 € (compris dans ${plan.name})` } : null,
+    appointment.eve_drop_off ? { label: "Dépôt", value: "La veille au soir" } : null,
+  ];
 }
 
 async function sendClientAppointmentStatusEmail({ client, appointment, eventType }) {
@@ -1482,6 +1388,7 @@ Espace client : ${portalUrl || "Lien indisponible"}
           ${infoRows([
             { label: "Lieu", value: place },
             { label: "Vehicule", value: vehicle },
+            ...appointmentExtraRows(appointment),
             earnedBc > 0 ? { label: "BC'Coins gagnes", value: `${earnedBc} BC` } : null,
           ])}
           ${actionButtons([
@@ -2047,6 +1954,20 @@ Espace client : ${portalUrl || "Lien indisponible"}
 }
 
 module.exports = {
+  actionButtons,
+  adminInboxEmail,
+  basePortalUrl,
+  brandEmailShell,
+  clientPortalUrl,
+  fallbackClientName,
+  formatDateFr,
+  formatEuros,
+  infoRows,
+  metricRows,
+  panelCard,
+  pushAdmin,
+  pushClient,
+  sendBrevoEmail,
   normalizePhoneForTel,
   sendEventWinnerEmail,
   sendAdminDataExportEmail,
@@ -2070,7 +1991,6 @@ module.exports = {
   sendEventAnnouncementEmail,
   sendWaitlistSlotFreedEmail,
   sendClientAppointmentStatusEmail,
-  sendClientFormulaRecap,
   sendSignupVerificationCode,
   sendClientWelcomeEmail,
 };

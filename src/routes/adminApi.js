@@ -15,15 +15,20 @@ const { nowUnix } = require("../db");
 const {
   createClient,
   deleteClient,
-  formulaNameFromTotal,
   getClientById,
   listClients,
   listClientsForSegment,
   markWelcomeEmailSent,
-  parseDateInputToUnix,
   sanitizeString,
   updateClientProfile,
 } = require("../db/clients");
+const { getSubscriptionPlan } = require("../config/subscriptionPlans");
+const {
+  findLiveSubscriptionForVehicle,
+  listSubscriptionsByClient,
+  mapSubscription,
+  setWashUsed,
+} = require("../db/subscriptions");
 const { getReviewBoxGoodie } = require("../config/reviewBox");
 const { getConsolationGoodie } = require("../config/eventRewards");
 const { notifyWaitlistForFreedSlot } = require("../services/waitlistNotifier");
@@ -53,12 +58,12 @@ const {
   getAppointmentsForClient,
   getClientCleanlinessAverage,
   insertAppointmentPhoto,
+  isIncludedCare,
   expireUnpaidAppointmentQuotes,
   normalizeCleanlinessRating,
   normalizeAppointmentSlot,
   reviewAppointmentPrice,
   revertAppointmentToRequested,
-  syncAppointmentCleanlinessPenalty,
   updateAppointmentAdminWorkspace,
   updateAppointmentPhotoCategory,
   updateAppointmentStatus,
@@ -215,6 +220,7 @@ function mapClientRow(row) {
     company: row.company || null,
     clientType: row.client_type || "bbx",
     isFounder: !!row.is_founder,
+    founderLifetime: !!row.founder_lifetime,
     founderMediaUrl: row.founder_media_url || null,
     addressLine1: row.address_line1,
     addressLine2: row.address_line2,
@@ -222,14 +228,7 @@ function mapClientRow(row) {
     city: row.city,
     vehicleModel: row.vehicle_model,
     vehiclePlate: row.vehicle_plate,
-    formulaName:
-      row.formula_name || formulaNameFromTotal(row.formula_total ?? row.formulaTotal ?? 0),
-    formulaTotal: row.formula_total,
-    formulaRemaining: row.formula_remaining,
-    formulaPurchasedAt: row.formula_purchased_at ?? null,
-    formulaExpiresAt: row.formula_expires_at ?? null,
     termsAcceptedAt: row.terms_accepted_at ?? null,
-    formulaRecapSentAt: row.formula_recap_sent_at ?? null,
     welcomeEmailSentAt: row.welcome_email_sent_at ?? null,
     bcPoints: row.bc_points ?? 0,
     founderUntil: row.founder_until ?? null,
@@ -261,9 +260,6 @@ function mapAppointmentRow(row) {
     cleanlinessRating: normalizeCleanlinessRating(row.cleanliness_rating),
     clientCleanlinessEstimate: row.client_cleanliness_estimate || null,
     adminCleanlinessEstimate: row.admin_cleanliness_estimate || null,
-    requestedCredits: row.requested_credits ?? 1,
-    approvedCredits: row.approved_credits ?? null,
-    creditsCharged: row.credits_charged ?? 0,
     priceStatus: row.price_status || "pending_admin",
     photosRequestedAt: row.photos_requested_at ?? null,
     photosRequestMessage: row.photos_request_message || null,
@@ -291,6 +287,8 @@ function mapAppointmentRow(row) {
     vehicleModel: row.vehicle_model || null,
     vehiclePlate: row.vehicle_plate || null,
     location: row.location || null,
+    includedPlanName: getSubscriptionPlan(row.included_plan_key)?.name || null,
+    eveDropOff: !!row.eve_drop_off,
     goodies: listPendingGoodieWinsForAppointment(row.id).map((win) => win.rewardLabel),
   };
 }
@@ -340,11 +338,6 @@ function buildClientPayloadFromRequest(req, options = {}) {
     vehicleLabel: body.vehicleLabel,
     vehicleModel: body.vehicleModel,
     vehiclePlate: body.vehiclePlate,
-    formulaName: null,
-    formulaTotal: 0,
-    formulaRemaining: 0,
-    formulaPurchasedAt: null,
-    formulaExpiresAt: null,
     notes: body.notes,
     clientType,
     isFounder: clientType === "bbx" ? founderRequested : false,
@@ -415,6 +408,7 @@ router.get("/clients/:id", (req, res) => {
       vehicles,
       appointments,
       rewardRedemptions,
+      subscriptions: listSubscriptionsByClient(id).map(mapSubscription),
       cleanliness,
     });
   } catch (error) {
@@ -435,6 +429,9 @@ router.delete("/clients/:id", (req, res) => {
     }
     return res.json({ ok: true });
   } catch (error) {
+    if (error.message === "client_has_subscription") {
+      return res.status(409).json({ ok: false, error: "client_has_subscription" });
+    }
     console.error("[adminApi] DELETE /clients/:id:", error);
     return res.status(500).json({ ok: false, error: "server_error" });
   }
@@ -477,13 +474,6 @@ router.post("/clients/:id/profile", founderUpload.single("founderImage"), (req, 
     const payload = buildClientPayloadFromRequest(req, {
       allowExistingFounderMedia: true,
     });
-    // Les colonnes de formule restent historiques : une modification de profil
-    // ne doit pas les ecraser.
-    delete payload.formulaName;
-    delete payload.formulaTotal;
-    delete payload.formulaRemaining;
-    delete payload.formulaPurchasedAt;
-    delete payload.formulaExpiresAt;
     const updated = updateClientProfile(id, payload);
 
     return res.json({
@@ -619,6 +609,9 @@ router.delete("/clients/:id/vehicles/:vehicleId", (req, res) => {
   }
 
   try {
+    if (findLiveSubscriptionForVehicle(vehicleId)) {
+      return res.status(409).json({ ok: false, error: "vehicle_has_subscription" });
+    }
     const deleted = deleteVehicleForClient(clientId, vehicleId);
     if (!deleted) {
       return res.status(400).json({ ok: false, error: "cannot_delete_vehicle" });
@@ -645,14 +638,6 @@ router.get("/appointments", (req, res) => {
     console.error("[adminApi] GET /appointments:", error);
     return res.status(500).json({ ok: false, error: "server_error" });
   }
-});
-
-router.post("/clients/:id/formula", (_req, res) => {
-  return res.status(410).json({ ok: false, error: "credits_disabled" });
-});
-
-router.post("/clients/:id/formula-recap", (_req, res) => {
-  return res.status(410).json({ ok: false, error: "credits_disabled" });
 });
 
 router.post("/clients/:id/bc-points", (req, res) => {
@@ -872,13 +857,13 @@ router.post("/appointments/:id/status", async (req, res) => {
       const owner = getClientById(appointment.client_id);
       const isPro =
         (owner?.client_type || "bbx") === "pro" || appointment.price_status === "not_required";
-      if (!isPro && Number(appointment.amount_paid_cents || 0) <= 0) {
+      if (!isPro && !isIncludedCare(id) && Number(appointment.amount_paid_cents || 0) <= 0) {
         return res.status(409).json({ ok: false, error: "payment_required" });
       }
     }
 
     if (status === "cancelled") {
-      cancelAppointmentAndRefund(id);
+      cancelAppointmentAndRefund(id, { byWorkshop: true });
 
       if (appointment.status === "done") {
         revokePointsForAppointment(appointment.client_id, appointment.id);
@@ -940,6 +925,8 @@ router.post("/appointments/:id/status", async (req, res) => {
     } else {
       updateAppointmentStatus(id, status);
     }
+
+    setWashUsed(id, status === "done");
 
     if (status === "done") {
       if (appointment.price_status !== "not_required") {

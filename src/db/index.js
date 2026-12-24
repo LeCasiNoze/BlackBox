@@ -153,6 +153,7 @@ function ensureAppointmentsExtraColumns() {
       "vehicle_id INTEGER REFERENCES vehicles(id) ON DELETE SET NULL"
     );
     addColumnIfMissing("vehicle_text", "vehicle_text TEXT");
+    addColumnIfMissing("eve_drop_off", "eve_drop_off INTEGER NOT NULL DEFAULT 0");
   } catch (error) {
     console.error("[DB] Erreur ensureAppointmentsExtraColumns:", error);
   }
@@ -237,6 +238,13 @@ function ensureClientsExtraColumns() {
     addColumnIfMissing("review_box_reward", "review_box_reward TEXT");
     addColumnIfMissing("founder_until", "founder_until INTEGER");
     addColumnIfMissing("last_inactivity_reminder_at", "last_inactivity_reminder_at INTEGER");
+    if (!colNames.includes("founder_lifetime")) {
+      addColumnIfMissing("founder_lifetime", "founder_lifetime INTEGER NOT NULL DEFAULT 0");
+      // Les Fondateurs d'avant les abonnements ont paye un acces a vie.
+      db.exec(
+        "UPDATE clients SET founder_lifetime = 1 WHERE is_founder = 1 AND founder_until IS NULL",
+      );
+    }
     addColumnIfMissing(
       "leaderboard_opt_in",
       "leaderboard_opt_in INTEGER NOT NULL DEFAULT 0 CHECK (leaderboard_opt_in IN (0, 1))",
@@ -859,6 +867,9 @@ ensureQuoteRequestsExtraColumns();
 ensureQuoteRequestsCheckConstraintRemoved();
 ensureQuoteRequestsExtraColumns();
 ensurePartnerOrdersExtraColumns();
+// Sur une base ancienne, le premier passage s'arrete au premier index portant
+// sur une colonne manquante et laisse les tables suivantes non creees.
+applySchema();
 
 module.exports = {
   db,
