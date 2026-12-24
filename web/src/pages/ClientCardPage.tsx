@@ -2541,7 +2541,9 @@ export function ClientCardPage() {
 
       let json = (await response.json()) as VehiclesResponse;
       if (!response.ok || !json.ok || !json.vehicles) {
-        showToast("Impossible d'enregistrer ce véhicule.");
+        showToast(json.error === "vehicle_has_subscription"
+          ? "Ce véhicule a un abonnement en cours. Contactez l'atelier pour changer son modèle ou sa plaque."
+          : "Impossible d'enregistrer ce véhicule.");
         return;
       }
 
@@ -3067,7 +3069,9 @@ export function ClientCardPage() {
 
       const json = await response.json();
       if (!response.ok || !json.ok) {
-        showToast("Impossible d'annuler ce rendez-vous.");
+        showToast(json.error === "too_late_to_cancel"
+          ? "Il est trop tard pour annuler en ligne. Contactez l'atelier."
+          : "Impossible d'annuler ce rendez-vous.");
         return;
       }
 

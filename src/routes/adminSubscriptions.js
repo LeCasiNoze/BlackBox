@@ -10,6 +10,7 @@ const {
   listSubscriptionPhotos,
   mapSubscription,
   markRefundDone,
+  openPaymentFor,
   recordBenefitUse,
   resolveCancellation,
   undoLastBenefitUse,
@@ -107,6 +108,9 @@ router.post("/:id/retry", async (req, res) => {
 router.post("/:id/end", async (req, res) => {
   if (!isLive(req.subscription)) {
     return res.status(409).json({ ok: false, error: "already_ended" });
+  }
+  if (openPaymentFor(req.subscription.id)?.status === "processing") {
+    return res.status(409).json({ ok: false, error: "payment_pending" });
   }
   await closeSubscription(req.subscription.id, "admin");
   return res.json(overview());

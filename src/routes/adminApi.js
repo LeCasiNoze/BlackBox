@@ -474,6 +474,13 @@ router.post("/clients/:id/profile", founderUpload.single("founderImage"), (req, 
     const payload = buildClientPayloadFromRequest(req, {
       allowExistingFounderMedia: true,
     });
+    if (
+      payload.clientType &&
+      payload.clientType !== "bbx" &&
+      listSubscriptionsByClient(id).some((item) => ["active", "past_due"].includes(item.status))
+    ) {
+      return res.status(409).json({ ok: false, error: "client_has_subscription" });
+    }
     const updated = updateClientProfile(id, payload);
 
     return res.json({

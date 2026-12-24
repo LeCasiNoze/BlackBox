@@ -25,8 +25,8 @@ const subscriptionUrl = (client) => {
   return base ? `${base}?view=subscription` : "";
 };
 
-async function sendClientMail(client, { subject, eyebrow, title, subtitle, metrics, rows, note, button }) {
-  pushClient(client, { title: subject, body: subtitle });
+async function sendClientMail(client, { subject, eyebrow, title, subtitle, metrics, rows, note, button, push = true }) {
+  if (push) pushClient(client, { title: subject, body: subtitle });
   if (!client?.email) return false;
   const action = button || { label: "Voir mon abonnement", href: subscriptionUrl(client) };
   const lines = (rows || []).filter((row) => row?.value);
@@ -150,12 +150,14 @@ function sendSubscriptionPaymentFailed({ client, subscription, payment, exhauste
       button: { label: "Mettre ma carte à jour", href: subscriptionUrl(client) },
     }),
   ];
-  if (exhausted) {
+  if (exhausted || payment.attempts === 1) {
     jobs.push(
       sendAdminMail(client, {
-        subject: "Paiement impayé",
-        title: "Un abonnement reste impayé",
-        subtitle: "Toutes les tentatives de prélèvement ont échoué.",
+        subject: exhausted ? "Abonnement impayé" : "Carte refusée",
+        title: exhausted ? "Un abonnement reste impayé" : "La carte d'un abonné a été refusée",
+        subtitle: exhausted
+          ? "Toutes les tentatives de prélèvement ont échoué."
+          : `Le client est prévenu et ses soins sont suspendus. ${next}`,
         rows: [
           { label: "Formule", value: planName(subscription) },
           { label: "Montant dû", value: formatEuros(payment.amount_cents) },
@@ -164,6 +166,19 @@ function sendSubscriptionPaymentFailed({ client, subscription, payment, exhauste
     );
   }
   return Promise.allSettled(jobs);
+}
+
+function sendPaymentStuck({ client, subscription, payment }) {
+  return sendAdminMail(client, {
+    subject: "Paiement à vérifier",
+    title: "SumUp n'a pas confirmé un paiement",
+    subtitle: "Vérifiez dans SumUp si ce paiement est passé. Aucun nouveau débit n'est lancé en attendant.",
+    rows: [
+      { label: "Formule", value: planName(subscription) },
+      { label: "Montant", value: formatEuros(payment.amount_cents) },
+      { label: "Référence", value: payment.checkout_reference },
+    ],
+  });
 }
 
 const CANCEL_REASONS = {
@@ -272,6 +287,8 @@ function sendRenewalNotice({ client, subscription, priceCents }) {
     ],
     note: `Vous pouvez refuser la reconduction en ligne jusqu'au ${formatDateFr(subscription.commitment_end)} inclus.`,
     button: { label: "Gérer mon abonnement", href: subscriptionUrl(client) },
+    // Retente jusqu'a l'envoi de l'e-mail : une notification partirait en boucle.
+    push: false,
   });
 }
 
@@ -297,6 +314,7 @@ module.exports = {
   sendAccessCode,
   sendCancellationRequested,
   sendCancellationResolved,
+  sendPaymentStuck,
   sendRenewalNotice,
   sendSubscriptionCharged,
   sendSubscriptionPaymentFailed,

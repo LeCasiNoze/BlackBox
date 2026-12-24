@@ -16,13 +16,13 @@ const { getSetting, getStudioSettings, setSetting } = require("../db/settings");
 const { consumeSignupCode, createSignupCode } = require("../db/signup_codes");
 const {
   createIncompleteSubscription,
-  findLiveSubscriptionForVehicle,
   getSubscriptionById,
   insertSubscriptionPhoto,
   listSubscriptionsByClient,
   mapSubscription,
   openPaymentFor,
   requestCancellation,
+  vehicleBlocker,
   withdrawSubscription,
   withdrawalDeadline,
 } = require("../db/subscriptions");
@@ -156,9 +156,10 @@ router.post("/portal/:card/start", handlePhotos, async (req, res) => {
   if (!vehicle || vehicle.client_id !== client.id) {
     return res.status(400).json({ ok: false, error: "vehicle_required" });
   }
-  if (findLiveSubscriptionForVehicle(vehicle.id)) {
-    return res.status(409).json({ ok: false, error: "vehicle_already_subscribed" });
-  }
+  const blocker = vehicleBlocker(vehicle.id);
+  if (blocker) return res.status(409).json({ ok: false, error: blocker });
+  // Sans e-mail : ni code de verification, ni resiliation en ligne, ni avis.
+  if (!client.email) return res.status(400).json({ ok: false, error: "email_required" });
   const size = req.body?.vehicleSize;
   if (!["standard", "large"].includes(size)) {
     return res.status(400).json({ ok: false, error: "vehicle_size_required" });
@@ -216,6 +217,8 @@ router.post("/portal/:card/start", handlePhotos, async (req, res) => {
 function cardOutcome(subscriptionId, result) {
   const subscription = getSubscriptionById(subscriptionId);
   if (subscription.setup_checkout_id) return { ok: false, error: result.error || "card_pending" };
+  // Carte bien changee, sans debit pendant l'etude d'une demande d'arret.
+  if (result.error === "charge_paused") return { ok: true, subscription: mapSubscription(subscription) };
   const open = openPaymentFor(subscriptionId);
   if (open?.status === "processing") return { ok: false, error: "payment_pending" };
   if (open?.status === "failed") return { ok: false, error: "payment_refused" };

@@ -6,11 +6,10 @@ const {
   WITHDRAWAL_DAYS,
   getSubscriptionPlan,
 } = require("../config/subscriptionPlans");
-const { addDays, addMonths, parisToday } = require("../services/parisDate");
+const { addDays, addMonths, parisHour, parisToday } = require("../services/parisDate");
 
 // Jours ecoules avant chaque nouvelle tentative apres un refus de carte.
 const RETRY_DELAYS_DAYS = [2, 3, 4];
-const MAX_ATTEMPTS = RETRY_DELAYS_DAYS.length + 1;
 
 const getById = db.prepare(`SELECT * FROM subscriptions WHERE id = ?`);
 const getPaymentRow = db.prepare(`SELECT * FROM subscription_payments WHERE id = ?`);
@@ -57,6 +56,25 @@ function findLiveSubscriptionForVehicle(vehicleId) {
       )
       .get(vehicleId) || null
   );
+}
+
+// Une autre inscription dont le debit n'est pas encore tranche par SumUp peut
+// aboutir plus tard : en lancer une seconde debiterait le client deux fois.
+function vehicleBlocker(vehicleId, exceptId = 0) {
+  const row = db
+    .prepare(
+      `SELECT s.status FROM subscriptions s
+       WHERE s.vehicle_id = ? AND s.id != ? AND (
+         s.status IN ('active', 'past_due') OR EXISTS (
+           SELECT 1 FROM subscription_payments p
+           WHERE p.subscription_id = s.id AND p.status = 'processing'))
+       ORDER BY s.status = 'incomplete' LIMIT 1`,
+    )
+    .get(vehicleId, exceptId);
+  if (!row) return null;
+  return ["active", "past_due"].includes(row.status)
+    ? "vehicle_already_subscribed"
+    : "payment_pending";
 }
 
 function createIncompleteSubscription({
@@ -149,20 +167,14 @@ function nextPeriodIndex(subscription) {
   return last ? last.period_index + 1 : 0;
 }
 
-// La remise de renouvellement recompense une premiere annee sans incident ;
-// elle porte sur la formule, jamais sur le supplement, et ne se cumule pas.
+// La remise s'applique a partir de la deuxieme annee ; elle porte sur la
+// formule, jamais sur le supplement, et ne se cumule pas.
 function priceForPeriod(subscription, index) {
   const plan = getSubscriptionPlan(subscription.plan_key);
-  let discountPercent = 0;
-  if (plan && plan.renewalDiscountPercent > 0 && index >= plan.washesPerYear) {
-    const incident = db
-      .prepare(
-        `SELECT 1 FROM subscription_payments
-         WHERE subscription_id = ? AND period_index < ? AND attempts >= ? LIMIT 1`,
-      )
-      .get(subscription.id, plan.washesPerYear, MAX_ATTEMPTS);
-    if (!incident) discountPercent = plan.renewalDiscountPercent;
-  }
+  const secondYear =
+    subscription.started_on &&
+    periodStart(subscription, index) >= addMonths(subscription.started_on, COMMITMENT_MONTHS);
+  const discountPercent = secondYear ? plan?.renewalDiscountPercent || 0 : 0;
   const base = Math.round((subscription.base_price_cents * (100 - discountPercent)) / 100);
   return { amountCents: base + subscription.surcharge_cents, discountPercent };
 }
@@ -311,6 +323,11 @@ function markPaymentPaid(paymentId, paidAt = nowUnix()) {
   })();
 }
 
+// Debit suspendu avant d'avoir ete lance : l'echeance redevient a payer.
+function pausePayment(paymentId, today = parisToday()) {
+  return updatePayment(paymentId, { status: "pending", next_attempt_on: today });
+}
+
 function markPaymentFailed(paymentId, message, today = parisToday()) {
   return db.transaction(() => {
     const payment = getSubscriptionPaymentById(paymentId);
@@ -388,6 +405,11 @@ function getWashForAppointment(appointmentId) {
       .prepare(`SELECT * FROM subscription_washes WHERE appointment_id = ? LIMIT 1`)
       .get(appointmentId) || null
   );
+}
+
+function careHasStarted({ date, time }) {
+  const today = parisToday();
+  return date < today || (date === today && parisHour() >= Number(String(time || "09").slice(0, 2)));
 }
 
 function setWashUsed(appointmentId, used) {
@@ -529,6 +551,17 @@ function endSubscription(subscriptionId, reason) {
 // realise. Renvoie aussi les rendez-vous a liberer.
 function withdrawSubscription(subscriptionId) {
   return db.transaction(() => {
+    // Le soin a eu lieu meme si l'atelier ne l'a pas encore marque effectue.
+    const booked = db
+      .prepare(
+        `SELECT a.id, a.date, a.time FROM subscription_washes w
+         JOIN appointments a ON a.id = w.appointment_id
+         WHERE w.subscription_id = ? AND w.status = 'booked'`,
+      )
+      .all(subscriptionId);
+    for (const appointment of booked) {
+      if (careHasStarted(appointment)) setWashUsed(appointment.id, true);
+    }
     const rows = db
       .prepare(
         `SELECT p.*, w.status AS wash_status, w.appointment_id
@@ -675,6 +708,7 @@ function clientHasPriorityBooking(clientId) {
 module.exports = {
   attachPaymentCheckout,
   bookWash,
+  careHasStarted,
   claimPaymentForCharge,
   clientHasPriorityBooking,
   createIncompleteSubscription,
@@ -702,6 +736,7 @@ module.exports = {
   markRefundDone,
   nextPeriodIndex,
   openPaymentFor,
+  pausePayment,
   periodStart,
   recordBenefitUse,
   releaseWashForAppointment,
@@ -710,6 +745,7 @@ module.exports = {
   setWashUsed,
   undoLastBenefitUse,
   updateSubscription,
+  vehicleBlocker,
   withdrawSubscription,
   withdrawalDeadline,
 };

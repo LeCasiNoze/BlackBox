@@ -244,3 +244,151 @@ test("un Fondateur a vie le reste sans abonnement", () => {
   clients.expireTemporaryFounders();
   assert.equal(clients.getClientById(client.id).is_founder, 1);
 });
+
+const outage = (on) =>
+  Object.assign(mock.state, on
+    ? { dropAfterCharge: true, outageAfterCharge: true }
+    : { dropAfterCharge: false, outageAfterCharge: false, outage: false });
+const makeStuck = (id, processingAt = 0) =>
+  db
+    .prepare(`UPDATE subscription_payments SET processing_at = ? WHERE subscription_id = ? AND status = 'processing'`)
+    .run(processingAt, id);
+
+test("deuxieme inscription pendant un debit incertain : un seul debit", async () => {
+  const { client, vehicle, id } = await subscribe();
+  const second = subs.createIncompleteSubscription({
+    clientId: client.id,
+    vehicle: { ...vehicle, id: vehicle.id },
+    vehicleSize: "standard",
+    plan: require("../src/config/subscriptionPlans").getSubscriptionPlan("privilege"),
+    surchargeCents: 0,
+    consentText: "ok",
+    conditionScore: 8,
+  });
+  // La creation a remplace la premiere tentative, restee sans paiement.
+  assert.equal(subs.getSubscriptionById(id), null);
+  await billing.startCardSetup(second);
+  outage(true);
+  assert.equal((await billing.confirmCardSetup(second.id)).error, "payment_pending");
+  outage(false);
+  assert.equal(subs.vehicleBlocker(vehicle.id), "payment_pending");
+
+  const third = subs.createIncompleteSubscription({
+    clientId: client.id,
+    vehicle,
+    vehicleSize: "standard",
+    plan: require("../src/config/subscriptionPlans").getSubscriptionPlan("privilege"),
+    surchargeCents: 0,
+    consentText: "ok",
+    conditionScore: 8,
+  });
+  await billing.startCardSetup(third);
+  assert.equal((await billing.confirmCardSetup(third.id)).error, "payment_pending");
+  makeStuck(second.id);
+  await billing.runSubscriptionTasks({ hour: 9 });
+  assert.equal(subs.getSubscriptionById(second.id).status, "active");
+  assert.equal((await billing.chargeCurrentPeriod(third.id)).error, "vehicle_already_subscribed");
+  assert.equal(mock.state.charges.length, 1);
+});
+
+test("resiliation demandee pendant un debit en attente : le debit est suspendu", async () => {
+  const { id } = await subscribe();
+  await billing.confirmCardSetup(id);
+  shiftPast(id, 1);
+  const payment = subs.claimPaymentForCharge(subs.ensurePaymentForPeriod(id).id);
+  assert.equal(payment.status, "processing");
+  subs.requestCancellation(id, { reason: "moving" });
+  makeStuck(id);
+  await billing.runSubscriptionTasks({ hour: 9 });
+  assert.equal(payments(id)[1].status, "pending");
+  assert.equal((await billing.chargeCurrentPeriod(id)).error, "charge_paused");
+  await billing.startCardSetup(subs.getSubscriptionById(id));
+  assert.equal((await billing.confirmCardSetup(id)).error, "charge_paused");
+  assert.equal(mock.state.charges.length, 1);
+
+  subs.resolveCancellation(id, false);
+  await billing.runSubscriptionTasks({ hour: 9 });
+  assert.equal(mock.state.charges.length, 2);
+  assert.equal(payments(id)[1].status, "paid");
+});
+
+test("resiliation acceptee avec un impaye : l'impaye n'est plus debite", async () => {
+  const { id } = await subscribe();
+  await billing.confirmCardSetup(id);
+  shiftPast(id, 1);
+  db.prepare(`UPDATE subscription_payments SET period_end = ? WHERE subscription_id = ?`).run(
+    dates.addDays(today, -1),
+    id,
+  );
+  mock.state.decline = true;
+  await billing.runSubscriptionTasks({ hour: 9 });
+  assert.equal(subs.getSubscriptionById(id).status, "past_due");
+  mock.state.decline = false;
+  subs.requestCancellation(id, { reason: "moving" });
+  subs.resolveCancellation(id, true);
+  assert.equal((await billing.chargeCurrentPeriod(id)).error, "charge_paused");
+  assert.equal(mock.state.charges.length, 1);
+});
+
+test("paiement jamais tranche par SumUp : une seule alerte, aucun nouveau debit", async () => {
+  const { id } = await subscribe();
+  await billing.confirmCardSetup(id);
+  shiftPast(id, 1);
+  const mails = require("../src/services/subscriptionMails");
+  const send = mails.sendPaymentStuck;
+  let sent = 0;
+  mails.sendPaymentStuck = async (input) => {
+    await send(input);
+    sent += 1;
+  };
+  const { id: paymentId } = subs.claimPaymentForCharge(subs.ensurePaymentForPeriod(id).id);
+  subs.updateSubscription(id, { card_token: null });
+  makeStuck(id);
+  await billing.runSubscriptionTasks({ hour: 9 });
+  await billing.runSubscriptionTasks({ hour: 9 });
+  assert.equal(subs.getSubscriptionPaymentById(paymentId).status, "processing");
+  mails.sendPaymentStuck = send;
+  assert.equal(sent, 1);
+  assert.equal(mock.state.charges.length, 1);
+});
+
+test("la remise de deuxieme annee reste due apres un impaye regle", async () => {
+  const { id } = await subscribe();
+  await billing.confirmCardSetup(id);
+  db.prepare(`UPDATE subscription_payments SET attempts = 4 WHERE subscription_id = ?`).run(id);
+  shiftPast(id, 12);
+  const next = subs.ensurePaymentForPeriod(id);
+  assert.equal(next.period_start, today);
+  assert.equal(next.discount_percent, 10);
+  assert.equal(next.amount_cents, 9810);
+});
+
+test("avis de reconduction : note seulement quand l'e-mail est parti", async () => {
+  const { id } = await subscribe();
+  await billing.confirmCardSetup(id);
+  subs.updateSubscription(id, { commitment_end: dates.addDays(today, 30) });
+  await billing.runSubscriptionTasks({ hour: 9 });
+  assert.equal(subs.getSubscriptionById(id).renewal_notice_for, null);
+});
+
+test("soin deja commence : ni annulable, ni rembourse a la retractation", async () => {
+  const { client, vehicle, id } = await subscribe();
+  await billing.confirmCardSetup(id);
+  const yesterday = dates.addDays(today, -1);
+  assert.equal(subs.careHasStarted({ date: yesterday, time: "14:00" }), true);
+  assert.equal(subs.careHasStarted({ date: dates.addDays(today, 1), time: "09:00" }), false);
+  const appointmentId = appointments.createRequestedAppointmentForSlot({
+    clientId: client.id,
+    vehicleId: vehicle.id,
+    dateStr: yesterday,
+    slot: "morning",
+    time: "09:00",
+    location: "atelier",
+    status: "confirmed",
+    priceStatus: "approved",
+  });
+  assert.equal(subs.bookWash(subs.listUsableWashes(client.id, today)[0].id, appointmentId), 1);
+  const result = subs.withdrawSubscription(id);
+  assert.equal(result.refundCents, 0);
+  assert.deepEqual(result.appointmentIds, []);
+});

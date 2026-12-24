@@ -2220,7 +2220,9 @@ export function AdminDashboardPage() {
 
       const json = await response.json();
       if (!response.ok || !json.ok || !json.client) {
-        showToast("Impossible d'enregistrer la fiche client.");
+        showToast(json.error === "client_has_subscription"
+          ? "Ce client a un abonnement en cours : terminez-le avant de changer le type de compte."
+          : "Impossible d'enregistrer la fiche client.");
         return;
       }
 

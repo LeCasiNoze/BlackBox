@@ -137,6 +137,7 @@ const {
 const {
   bookWash,
   clientHasPriorityBooking,
+  careHasStarted,
   findLiveSubscriptionForVehicle,
   listPaidSubscriptionPaymentsByClient,
   listSubscriptionsByClient: listClientSubscriptions,
@@ -531,6 +532,12 @@ function formatDateLocal(date) {
 
 function isValidSlot(slot) {
   return slot === "morning" || slot === "afternoon";
+}
+
+// "2027-01-5" designe le meme jour que "2027-01-05" mais passerait a cote de la
+// contrainte d'unicite du creneau.
+function isDateKey(value) {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && addDays(value, 0) === value;
 }
 
 function slotHasPassed(dateStr, slot) {
@@ -1831,6 +1838,13 @@ router.post("/:idOrSlug/vehicles/:vehicleId", (req, res) => {
   }
 
   try {
+    const existing = getVehicleById(vehicleId);
+    const changed = (field) =>
+      req.body?.[field] !== undefined &&
+      String(req.body[field] || "").trim() !== String(existing?.[field] || "").trim();
+    if ((changed("model") || changed("plate")) && findLiveSubscriptionForVehicle(vehicleId)) {
+      return res.status(409).json({ ok: false, error: "vehicle_has_subscription" });
+    }
     const vehicle = updateVehicleForClient(client.id, vehicleId, {
       label: req.body?.label,
       model: req.body?.model,
@@ -2435,7 +2449,7 @@ router.post("/:idOrSlug/book", handleBookingUpload, async (req, res) => {
   const uploadedImages = Array.isArray(req.files) ? req.files : [];
   const acceptedQuotePhotoUrls = acceptedQuote ? getQuoteRequestPhotos(acceptedQuote.id) : [];
 
-  if (!date) {
+  if (!isDateKey(date)) {
     return res.status(400).json({ ok: false, error: "missing_date" });
   }
   if (!isValidSlot(rawSlot)) {
@@ -2723,11 +2737,13 @@ router.post("/:idOrSlug/cancel", async (req, res) => {
     });
   }
 
-  // Fondateurs et pros : annulables a tout moment tant que le RDV n'est pas
-  // marque effectue (statut deja filtre sur requested/confirmed plus haut).
+  // Fondateurs, abonnes et pros : annulables jusqu'a l'heure du rendez-vous.
   // Clients standard : annulation jusqu'a 24h avant le jour du rendez-vous.
   const isFounder = !!client.is_founder;
   const isPro = (client.client_type || "bbx") === "pro";
+  if (careHasStarted(appointment)) {
+    return res.status(400).json({ ok: false, error: "too_late_to_cancel" });
+  }
   if (!isFounder && !isPro) {
     const dayStart = new Date(`${appointment.date}T00:00:00`);
     const limit = new Date(dayStart.getTime() - 24 * 60 * 60 * 1000);

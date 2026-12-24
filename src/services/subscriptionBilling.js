@@ -6,7 +6,6 @@ const {
   endSubscription,
   ensurePaymentForPeriod,
   expireOldWashes,
-  findLiveSubscriptionForVehicle,
   getPaymentByCheckoutId,
   getSubscriptionById,
   getSubscriptionBySetupCheckoutId,
@@ -19,8 +18,10 @@ const {
   markPaymentPaid,
   nextPeriodIndex,
   openPaymentFor,
+  pausePayment,
   periodStart,
   updateSubscription,
+  vehicleBlocker,
 } = require("../db/subscriptions");
 const { getSubscriptionPlan } = require("../config/subscriptionPlans");
 const { addDays, parisHour, parisToday } = require("./parisDate");
@@ -39,6 +40,7 @@ const mails = require("./subscriptionMails");
 
 const CHECK_INTERVAL_MS = 30 * 60 * 1000;
 const STUCK_AFTER_SECONDS = 10 * 60;
+const STUCK_ALERT_SECONDS = 24 * 60 * 60;
 const FIRST_CHARGE_HOUR = 8;
 const RENEWAL_NOTICE_DAYS = 60;
 const FIRST_REMINDER_DAYS = 7;
@@ -167,6 +169,20 @@ async function settleFromCheckout(paymentId, checkout) {
   return "processing";
 }
 
+// Raison de ne pas debiter, relue au dernier moment : le client peut demander
+// l'arret pendant qu'un paiement attend SumUp.
+function chargeBlocker(subscription, start) {
+  if (subscription.status === "ended" || subscription.cancel_status === "requested") {
+    return "charge_paused";
+  }
+  if (subscription.end_on && (subscription.end_on < parisToday() || start > subscription.end_on)) {
+    return "charge_paused";
+  }
+  return subscription.status === "incomplete"
+    ? vehicleBlocker(subscription.vehicle_id, subscription.id)
+    : null;
+}
+
 // Traite le checkout d'une ligne deja verrouillee. Tant que SumUp n'a pas dit
 // PAID ou FAILED, la ligne reste "processing" et aucun autre checkout n'est
 // cree : c'est ce qui empeche un second debit apres une coupure reseau.
@@ -194,12 +210,17 @@ async function processClaimedPayment(payment, { retrieveFirst = false } = {}) {
     const status = await settleFromCheckout(payment.id, await retrieveCheckout(checkoutId));
     if (status !== "processing") return status;
   }
-  if (!subscription.card_token) return "processing";
+  const current = getSubscriptionById(subscription.id);
+  if (chargeBlocker(current, payment.period_start)) {
+    pausePayment(payment.id);
+    return "paused";
+  }
+  if (!current.card_token) return "processing";
 
   try {
     await chargeSavedCard(checkoutId, {
-      token: subscription.card_token,
-      customerId: subscription.sumup_customer_id,
+      token: current.card_token,
+      customerId: current.sumup_customer_id,
     });
   } catch (error) {
     console.error(`[ABO] debit (paiement ${payment.id}):`, error.message);
@@ -217,19 +238,15 @@ async function processClaimedPayment(payment, { retrieveFirst = false } = {}) {
 async function chargeCurrentPeriod(subscriptionId) {
   const subscription = getSubscriptionById(subscriptionId);
   if (!subscription?.card_token) return { ok: false, error: "card_missing" };
-  if (
-    subscription.status === "incomplete" &&
-    findLiveSubscriptionForVehicle(subscription.vehicle_id)
-  ) {
-    return { ok: false, error: "vehicle_already_subscribed" };
-  }
+  const open = openPaymentFor(subscriptionId);
+  const start = open
+    ? open.period_start
+    : subscription.anchor_on && periodStart(subscription, nextPeriodIndex(subscription));
+  const blocker = chargeBlocker(subscription, start);
+  if (blocker) return { ok: false, error: blocker };
 
   // Rien n'est du : ne jamais entamer l'echeance suivante en avance.
-  if (
-    subscription.status !== "incomplete" &&
-    !openPaymentFor(subscriptionId) &&
-    periodStart(subscription, nextPeriodIndex(subscription)) > parisToday()
-  ) {
+  if (subscription.status !== "incomplete" && !open && start > parisToday()) {
     return { ok: true, subscription };
   }
 
@@ -244,14 +261,18 @@ async function chargeCurrentPeriod(subscriptionId) {
     console.error(`[ABO] paiement ${claimed.id} a verifier:`, error.message);
   }
   if (status === "paid") return { ok: true, subscription: getSubscriptionById(subscriptionId) };
-  return { ok: false, error: status === "failed" ? "payment_refused" : "payment_pending" };
+  const errors = { failed: "payment_refused", paused: "charge_paused" };
+  return { ok: false, error: errors[status] || "payment_pending" };
 }
 
 // Webhook SumUp. Renvoie true si le checkout concerne un abonnement.
 async function handleSubscriptionCheckout(checkout) {
   const payment = getPaymentByCheckoutId(checkout.id);
   if (payment) {
-    if (payment.status === "processing") await settleFromCheckout(payment.id, checkout);
+    // Un paiement classe refuse ou suspendu peut encore etre confirme par SumUp.
+    if (payment.status === "processing" || checkout.status === "PAID") {
+      await settleFromCheckout(payment.id, checkout);
+    }
     return true;
   }
   const subscription = getSubscriptionBySetupCheckoutId(checkout.id);
@@ -262,6 +283,22 @@ async function handleSubscriptionCheckout(checkout) {
   return false;
 }
 
+// SumUp ne tranche pas : rien n'est redebite, mais l'atelier doit verifier.
+async function alertIfStuck(paymentId) {
+  const payment = getSubscriptionPaymentById(paymentId);
+  if (payment.status !== "processing" || payment.processing_at > nowUnix() - STUCK_ALERT_SECONDS) return;
+  const known = db
+    .prepare(
+      `SELECT 1 FROM subscription_events
+       WHERE subscription_id = ? AND type = 'payment_stuck' AND detail = ?`,
+    )
+    .get(payment.subscription_id, payment.checkout_reference);
+  if (known) return;
+  logSubscriptionEvent(payment.subscription_id, "payment_stuck", payment.checkout_reference);
+  const subscription = getSubscriptionById(payment.subscription_id);
+  await mails.sendPaymentStuck({ client: getClientById(subscription.client_id), subscription, payment });
+}
+
 // ── Taches periodiques ─────────────────────────────────────────────────────
 async function runBilling(today) {
   for (const payment of listStuckPayments(STUCK_AFTER_SECONDS)) {
@@ -270,6 +307,7 @@ async function runBilling(today) {
     } catch (error) {
       console.error(`[ABO] reprise du paiement ${payment.id}:`, error.message);
     }
+    await alertIfStuck(payment.id).catch((error) => console.error("[ABO] alerte:", error.message));
   }
 
   for (const subscription of listLiveSubscriptions()) {
@@ -334,13 +372,17 @@ async function runReminders(today) {
     }
     const client = getClientById(subscription.client_id);
     if (!client) continue;
+    // Cet avis est une obligation : il n'est note que si l'e-mail est parti.
+    const sent = await mails
+      .sendRenewalNotice({
+        client,
+        subscription,
+        priceCents: mapSubscription(subscription).renewalPriceCents,
+      })
+      .catch((error) => console.error("[ABO] avis de reconduction:", error.message));
+    if (!sent) continue;
     updateSubscription(subscription.id, { renewal_notice_for: subscription.commitment_end });
     logSubscriptionEvent(subscription.id, "renewal_notice", subscription.commitment_end);
-    await mails.sendRenewalNotice({
-      client,
-      subscription,
-      priceCents: mapSubscription(subscription).renewalPriceCents,
-    });
   }
 }
 
